@@ -21,7 +21,7 @@ import { contextMenuItems,describeEditorContext,initializeEditorContextMenu } fr
 const advancedControlIds = new Set(['edit-render-cancel','edit-undo','edit-redo','edit-save','edit-export','edit-revision']);
 const q = id => advancedControlIds.has(id) ? document.querySelector('#manual-editor #advanced-' + id) : document.getElementById(id);
 const editorQuery = new URLSearchParams(location.search), editorSection = location.hash.slice(1);
-let project = editorQuery.get('edit') || (editorQuery.get('project') && editorSection === 'editor-advanced' ? editorQuery.get('project') : null), state = null, selection = null;
+let project = editorQuery.get('edit') || editorQuery.get('project') || null, state = null, selection = null;
 let preview = null, sourceKey = null, renderTimer = null, pending = false, workspace = ['video','audio','subtitles','library','edit-projects'].includes(editorSection) ? editorSection : 'video';
 let cursor=0, zoomMode='fit', ruler=null, edgeGesture=null;
 let effectsUI=null;

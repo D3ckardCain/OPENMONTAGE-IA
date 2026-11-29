@@ -991,7 +991,7 @@ def test_reference_download_and_local_analysis_controls(staged_backlot_server):
         page.get_by_role('button',name='Referencias e imágenes',exact=True).click()
         assert page.locator('[data-pane=references]').is_visible()
         assert not page.locator('[data-pane=models]').is_visible()
-        assert page.locator('#reference-url').input_value()=='https://www.youtube.com/watch?v=M2oOPhZtTdU'
+        expect(page.locator('#reference-url')).to_have_value('https://www.youtube.com/watch?v=M2oOPhZtTdU')
         page.locator('#reference-url').fill('https://youtu.be/M2oOPhZtTdU')
         page.locator('#reference-vision').uncheck()
         page.locator('#reference-summary').uncheck()
