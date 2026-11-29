@@ -75,3 +75,25 @@ def model_readiness(settings=None, request=None):
         return {"available":True,"model":model,"models":models,"reason":"Modelo local configurado y detectado."}
     reason = "No hay modelos locales detectados." if not models else ("No se seleccionó un modelo en Preferencias." if not model else "El modelo configurado no aparece en Ollama.")
     return {"available":False,"model":None,"models":models,"reason":reason+" La entrada y el storyboard manual siguen disponibles."}
+
+
+def read_for_agent(project_id, offset=0, limit=12000):
+    """Bound model context while preserving the complete transcript on disk."""
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 12000:
+        raise ValueError("Paginación local inválida")
+    document = read(project_id)
+    transcript = document["input"]["transcript"]
+    return {
+        "version": document["version"],
+        "input": {
+            "original_request": document["input"]["original_request"],
+            "options": document["input"]["options"],
+            "transcript_chunk": transcript[offset:offset + limit],
+            "transcript_characters": len(transcript),
+            "transcript_offset": offset,
+            "transcript_next_offset": min(len(transcript), offset + limit),
+            "transcript_has_more": offset + limit < len(transcript),
+        },
+        "analysis": document["analysis"],
+        "plan": document["plan"],
+    }

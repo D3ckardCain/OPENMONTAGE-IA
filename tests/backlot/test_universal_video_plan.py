@@ -63,3 +63,19 @@ def test_duplicate_scene_ids_are_rejected():
     value=doc();base={"purpose":"","duration_seconds":2,"visual":"","narration":"","on_screen_text":"","audio":"","resources":[],"method":"unknown","source_refs":[],"status":"draft"}
     value["plan"]["scenes"]=[{"id":"a",**base},{"id":"a",**base}]
     with pytest.raises(ValueError,match="únicos"):plan.validate_document(value)
+
+
+def test_agent_transcript_reader_is_bounded_and_keeps_full_source(tmp_path,monkeypatch):
+    from lib import production_studio as studio
+    monkeypatch.setattr(studio,"PROJECTS_DIR",tmp_path)
+    project=tmp_path/"qa-plan"
+    project.mkdir()
+    (project/"production_request.json").write_text("{}",encoding="utf-8")
+    document=doc()
+    document["input"]["transcript"]="A"*25000
+    plan.save("qa-plan",document)
+    result=plan.read_for_agent("qa-plan",offset=12000,limit=12000)
+    assert len(result["input"]["transcript_chunk"])==12000
+    assert result["input"]["transcript_has_more"] is True
+    assert result["input"]["transcript_characters"]==25000
+    assert len(plan.read("qa-plan")["input"]["transcript"])==25000
