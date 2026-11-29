@@ -78,7 +78,7 @@ def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
         raise ValueError("Describe entre 2 y 200 escenas para generar un vídeo largo")
     scenes = []
     for index, item in enumerate(raw):
-        if not isinstance(item, dict) or set(item) - {"duration_seconds", "description", "question", "answer"}:
+        if not isinstance(item, dict) or set(item) - {"duration_seconds", "description", "question", "answer", "question_required", "shot_role", "source_quotes", "question_reason"}:
             raise ValueError(f"Escena {index + 1}: campos no admitidos")
         duration = item.get("duration_seconds")
         if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not 0.1 <= duration <= MAX_CLIP_SECONDS:
@@ -86,15 +86,30 @@ def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
         description = item.get("description")
         question = item.get("question", "")
         answer = item.get("answer", "")
+        question_required = item.get("question_required", bool(question))
+        shot_role = item.get("shot_role")
+        source_quotes = item.get("source_quotes", [])
+        question_reason = item.get("question_reason", "")
+        if shot_role is not None and shot_role not in {"context", "detail", "action", "reaction", "transition", "closing"}:
+            raise ValueError(f"Escena {index + 1}: tipo de toma no admitido")
+        if (not isinstance(source_quotes, list) or len(source_quotes) > 4
+                or any(not isinstance(quote, str) or len(quote) > 12000 for quote in source_quotes)):
+            raise ValueError(f"Escena {index + 1}: citas de origen no válidas")
+        if not isinstance(question_reason, str) or len(question_reason) > 500:
+            raise ValueError(f"Escena {index + 1}: motivo de aclaración no válido")
         if not isinstance(description, str) or not description.strip() or len(description) > clips.MAX_PROMPT_CHARS:
             raise ValueError(f"Escena {index + 1}: escribe una descripción explícita de hasta 2000 caracteres")
         if not isinstance(question, str) or len(question) > 1000 or not isinstance(answer, str) or len(answer) > 1000:
             raise ValueError(f"Escena {index + 1}: pregunta o respuesta no válida")
-        if question.strip() and not answer.strip():
+        if type(question_required) is not bool:
+            raise ValueError(f"Escena {index + 1}: indicador de aclaración no válido")
+        if question.strip() and question_required and not answer.strip():
             raise ValueError(f"Escena {index + 1}: responde la pregunta pendiente en opciones avanzadas antes de generar")
         scenes.append({"index": index + 1, "duration_seconds": round(float(duration), 6),
                        "description": description.strip(), "question": question.strip(),
-                       "answer": answer.strip(), "state": "pending",
+                       "answer": answer.strip(), "question_required": question_required, "state": "pending",
+                       **({"shot_role": shot_role} if shot_role else {}),
+                       "source_quotes": source_quotes, "question_reason": question_reason.strip(),
                        "request_id": uuid.uuid4().hex})
     if abs(sum(item["duration_seconds"] for item in scenes) - float(target)) > 0.01:
         raise ValueError("La suma de las escenas debe coincidir con la duración solicitada")
@@ -105,7 +120,11 @@ def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
         if (abs(submitted["duration_seconds"] - float(persisted.get("duration_seconds", 0))) > 0.000001 or
                 submitted["description"] != persisted.get("description") or
                 submitted["question"] != (persisted.get("question") or "") or
-                submitted["answer"] != (persisted.get("answer") or "")):
+                submitted["answer"] != (persisted.get("answer") or "") or
+                submitted["question_required"] != bool(persisted.get("question_required", bool(persisted.get("question")))) or
+                submitted.get("shot_role") != persisted.get("shot_role") or
+                submitted.get("source_quotes", []) != persisted.get("source_quotes", []) or
+                submitted.get("question_reason", "") != persisted.get("question_reason", "")):
             raise ValueError(f"Escena {index}: guarda el plan antes de generar")
         _prompt(brief, submitted)
     if brief.get("requirements", {}).get("sound", "").strip() and not data["accept_silent_output"]:
@@ -151,7 +170,8 @@ def create(pid: str, data: dict) -> dict:
         "requested_duration_seconds": brief["requested_duration_seconds"],
         "requirements": brief.get("requirements", {}),
         "accept_silent_output": data["accept_silent_output"],
-        "scenes": [{k: scene[k] for k in ("duration_seconds", "description", "question", "answer")} for scene in scenes],
+        "scenes": [{k: scene.get(k) for k in ("duration_seconds", "description", "question", "answer",
+                                                "question_required", "shot_role", "source_quotes", "question_reason")} for scene in scenes],
     }, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     with studio.LOCK:
         if record_path.exists():

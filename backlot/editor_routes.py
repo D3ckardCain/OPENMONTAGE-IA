@@ -16,6 +16,8 @@ def create_editor_router(body):
             return fn(*args)
         except editor.Conflict as exc:
             raise HTTPException(409, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
         except (ValueError, KeyError, TypeError, OSError) as exc:
@@ -24,6 +26,19 @@ def create_editor_router(body):
     @router.get('/capabilities')
     def capabilities():
         return editor_capabilities()
+
+    @router.get('/text-to-video/storyboard/availability')
+    def text_video_storyboard_availability():
+        from lib.studio_text_video_storyboard import availability
+        return invoke(availability)
+
+    @router.post('/text-to-video/storyboard')
+    async def propose_text_video_storyboard(request: Request):
+        data = await body(request, 32000)
+        if not isinstance(data, dict) or set(data) != {"original_request", "requested_duration_seconds", "requirements"}:
+            raise HTTPException(400, "El storyboard requiere el texto fuente, duración y requisitos")
+        from lib.studio_text_video_storyboard import propose
+        return invoke(propose, data["original_request"], data["requested_duration_seconds"], data["requirements"])
 
     @router.get('/{pid}/text-to-video/availability')
     def text_to_video_availability(pid: str):
@@ -67,8 +82,14 @@ def create_editor_router(body):
             raise HTTPException(503, str(exc)) from exc
         except editor.Conflict as exc:
             raise HTTPException(409, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
         except (ValueError, KeyError, TypeError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 

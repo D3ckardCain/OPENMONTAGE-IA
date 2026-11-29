@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from backlot.server import create_app
 from lib import production_studio as studio, studio_editor as editor
-from lib import studio_text_to_video as jobs
+from lib import studio_text_to_video as jobs, studio_text_video_storyboard as storyboard
 from lib.wan_presets import config as wan_config
 
 
@@ -260,7 +261,7 @@ def test_tool_failure_and_unknown_request_have_clear_states(text_video):
 
 
 
-def test_brief_save_reopens_technical_segments_without_generation(text_video):
+def test_long_brief_saves_without_blank_scenes_or_short_clip_consent(text_video):
     client, pid, _ = text_video
     original = "Video de 60 segundos sobre una atención hospitalaria."
     saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
@@ -270,12 +271,9 @@ def test_brief_save_reopens_technical_segments_without_generation(text_video):
     })
     assert saved.status_code == 200
     brief = saved.json()
-    segments = brief["technical_plan"]["segments"]
     assert brief["original_request"] == original
-    assert len(segments) == 12
-    assert round(sum(row["duration_seconds"] for row in segments), 6) == 60
-    assert max(row["duration_seconds"] for row in segments) <= 5.0625
-    assert all(row["description"] is None and row["status"] == "requires_scene_authoring" for row in segments)
+    assert brief["technical_plan"]["segments"] == []
+    assert brief["technical_plan"]["status"] == "local_model_required"
     assert brief["technical_plan"]["scene_generation_available"] is False
     assert brief["technical_plan"]["assembly_available"] is False
     assert brief["comfyui_preflight_performed"] is False
@@ -284,6 +282,209 @@ def test_brief_save_reopens_technical_segments_without_generation(text_video):
     assert reopened.status_code == 200 and reopened.json() == brief
     assert FakeComfyUIVideo.calls == 0
     assert not (studio.project_path(pid) / "artifacts" / "text_to_video" / ("a" * 32 + ".json")).exists()
+
+
+def _storyboard_response(*, clarification=None, quote="atención hospitalaria"):
+    role_cycle = ["context", "detail", "action", "reaction", "transition", "closing"]
+    return {
+        "duration_seconds": 60,
+        "requirements": {key: None for key in storyboard.REQUIREMENTS},
+        "scenes": [{
+            "duration_seconds": 5,
+            "shot_role": role_cycle[index % len(role_cycle)],
+            "source_quotes": [quote],
+            "clarification": clarification if index == 0 else None,
+        } for index in range(12)],
+    }
+
+
+def _mock_local_storyboard(monkeypatch, *, clarification=None, quote="atención hospitalaria"):
+    monkeypatch.setattr(studio, "settings", lambda: {
+        "model": "qwen-local:latest", "ollama_url": "http://127.0.0.1:11434",
+    })
+    response_data = _storyboard_response(clarification=clarification, quote=quote)
+    calls = []
+    def local_request(base, path, data=None, timeout=4, **kwargs):
+        calls.append((path, data))
+        if path == "/api/tags":
+            return {"models": [{"name": "qwen-local:latest"}]}
+        assert path == "/api/chat"
+        assert data["model"] == "qwen-local:latest"
+        return {"message": {"content": json.dumps(response_data, ensure_ascii=False)}}
+    monkeypatch.setattr(studio, "local_request", local_request)
+    return calls
+
+
+
+def _editable_scenes(plan):
+    keys = ("duration_seconds", "description", "question", "answer", "question_required",
+            "shot_role", "source_quotes", "question_reason")
+    return [{key: scene[key] for key in keys if key in scene} for scene in plan["segments"]]
+
+
+def test_local_model_proposes_editable_grounded_60_second_storyboard(text_video, monkeypatch):
+    client, pid, _ = text_video
+    original = "Video de 60 segundos sobre una atención hospitalaria."
+    calls = _mock_local_storyboard(monkeypatch)
+    availability = client.get("/api/studio/editor/text-to-video/storyboard/availability")
+    assert availability.status_code == 200 and availability.json()["available"] is True
+    response = client.post("/api/studio/editor/text-to-video/storyboard", json={
+        "original_request": original, "requested_duration_seconds": 60,
+        "requirements": {"place": "atención hospitalaria"},
+    })
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    assert plan["source_prompt_preserved"] is True
+    assert plan["source_prompt_sha256"]
+    assert plan["method"] == "ollama_local_json_schema"
+    assert plan["model"] == "qwen-local:latest"
+    assert len(plan["segments"]) == 12
+    assert round(sum(scene["duration_seconds"] for scene in plan["segments"]), 6) == 60
+    assert max(scene["duration_seconds"] for scene in plan["segments"]) <= 5.0625
+    assert all("atención hospitalaria" in quote for scene in plan["segments"] for quote in scene["source_quotes"])
+    assert [path for path, _ in calls] == ["/api/tags", "/api/tags", "/api/chat"]
+
+    saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
+        "original_request": original, "requested_duration_seconds": 60,
+        "requirements": {"place": "atención hospitalaria"}, "acknowledgements": {},
+        "storyboard": {key: plan[key] for key in ("method", "model", "source_prompt_sha256", "generated_at", "status")},
+        "scenes": _editable_scenes(plan),
+    })
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["original_request"] == original
+    assert saved.json()["technical_plan"]["scene_generation_available"] is True
+    assert saved.json()["technical_plan"]["assembly_available"] is True
+    assert FakeComfyUIVideo.calls == 0
+
+
+
+def test_local_storyboard_can_feed_internal_serial_batch_and_assembly(text_video, monkeypatch):
+    import time
+    from lib import studio_text_video_scenes as batches
+
+    client, pid, _ = text_video
+    original = "Video de 60 segundos sobre una atención hospitalaria."
+    _mock_local_storyboard(monkeypatch)
+    proposed = client.post("/api/studio/editor/text-to-video/storyboard", json={
+        "original_request": original, "requested_duration_seconds": 60, "requirements": {},
+    })
+    assert proposed.status_code == 200, proposed.text
+    plan = proposed.json()
+    saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
+        "original_request": original, "requested_duration_seconds": 60,
+        "storyboard": {key: plan[key] for key in ("method", "model", "source_prompt_sha256", "generated_at", "status")},
+        "scenes": plan["segments"],
+    })
+    assert saved.status_code == 200, saved.text
+
+    monkeypatch.setattr(batches, "ACTIVE", {})
+    monkeypatch.setattr(batches.clips, "availability", lambda project_id: {"available": True})
+    started = []
+    monkeypatch.setattr(batches.clips, "start", lambda project_id, data, *, scene_batch=False:
+                        (started.append((project_id, data, scene_batch)) or {"request_id": data["request_id"], "state": "queued"}))
+    monkeypatch.setattr(batches.clips, "status", lambda project_id, request_id: {
+        "request_id": request_id, "state": "completed",
+        "video_url": f"/api/studio/editor/{project_id}/text-to-video/requests/{request_id}/video",
+    })
+    monkeypatch.setattr(batches.time, "sleep", lambda _: None)
+    assembled = []
+    monkeypatch.setattr(batches.editor, "register_generated_batch_and_add",
+                        lambda project_id, items, revision, batch_id:
+                        (assembled.append((project_id, items, revision, batch_id)) or {"revision": 1}))
+
+    batch_id = "7" * 32
+    started_response = client.post(f"/api/studio/editor/{pid}/text-to-video/scene-batches", json={
+        "request_id": batch_id, "scenes": plan["segments"], "expected_revision": 0,
+        "accept_silent_output": False,
+    })
+    assert started_response.status_code == 202, started_response.text
+    for _ in range(100):
+        receipt = client.get(f"/api/studio/editor/{pid}/text-to-video/scene-batches/{batch_id}")
+        if receipt.status_code == 200 and receipt.json()["state"] in ("completed", "failed", "uncertain"):
+            break
+        time.sleep(.01)
+    assert receipt.json()["state"] == "completed"
+    assert len(started) == 12 and all(item[2] is True for item in started)
+    assert all(original in item[1]["prompt"] for item in started)
+    assert len(assembled) == 1 and len(assembled[0][1]) == 12
+    assert sum(item["duration_seconds"] for item in assembled[0][1]) == 60
+    assert FakeComfyUIVideo.calls == 0
+
+def test_local_storyboard_exposes_only_concrete_advanced_clarification(text_video, monkeypatch):
+    client, pid, _ = text_video
+    original = "Video de 60 segundos sobre una atención hospitalaria."
+    clarification = {"question": "¿Qué aspecto de la atención debe destacarse?",
+                    "reason": "La petición no identifica el foco y esto cambia las escenas.",
+                    "required": True}
+    _mock_local_storyboard(monkeypatch, clarification=clarification)
+    response = client.post("/api/studio/editor/text-to-video/storyboard", json={
+        "original_request": original, "requested_duration_seconds": 60, "requirements": {},
+    })
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    assert plan["segments"][0]["question"] == clarification["question"]
+    assert plan["segments"][0]["question_reason"] == clarification["reason"]
+    assert plan["segments"][0]["question_required"] is True
+    saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
+        "original_request": original, "requested_duration_seconds": 60,
+        "storyboard": {key: plan[key] for key in ("method", "model", "source_prompt_sha256", "generated_at", "status")},
+        "scenes": plan["segments"],
+    })
+    assert saved.status_code == 200
+    assert saved.json()["technical_plan"]["status"] == "requires_clarification"
+    assert saved.json()["technical_plan"]["scene_generation_available"] is False
+    assert FakeComfyUIVideo.calls == 0
+
+
+
+def test_local_storyboard_rejects_unsupported_medical_claims(text_video, monkeypatch):
+    client, _, _ = text_video
+    _mock_local_storyboard(monkeypatch, quote="ibuprofeno 800 mg")
+    response = client.post("/api/studio/editor/text-to-video/storyboard", json={
+        "original_request": "Video educativo de 60 segundos sobre una visita al hospital.",
+        "requested_duration_seconds": 60, "requirements": {},
+    })
+    assert response.status_code == 400
+    assert "no aparece" in response.json()["detail"]
+    assert FakeComfyUIVideo.calls == 0
+
+
+def test_storyboard_analysis_requires_user_chosen_total_duration(text_video, monkeypatch):
+    client, _, _ = text_video
+    _mock_local_storyboard(monkeypatch)
+    response = client.post("/api/studio/editor/text-to-video/storyboard", json={
+        "original_request": "Video educativo sobre atención hospitalaria.",
+        "requested_duration_seconds": None, "requirements": {},
+    })
+    assert response.status_code == 400
+    assert "Elige la duración total" in response.json()["detail"]
+    assert FakeComfyUIVideo.calls == 0
+
+def test_missing_local_model_blocks_analysis_without_creating_blank_plan(text_video, monkeypatch):
+    client, pid, _ = text_video
+    monkeypatch.setattr(studio, "settings", lambda: {
+        "model": "", "ollama_url": "http://127.0.0.1:11434",
+    })
+    called = []
+    monkeypatch.setattr(studio, "local_request", lambda *args, **kwargs: called.append(args))
+    availability = client.get("/api/studio/editor/text-to-video/storyboard/availability")
+    assert availability.status_code == 200
+    assert availability.json()["available"] is False
+    assert availability.json()["requirements"]
+    blocked = client.post("/api/studio/editor/text-to-video/storyboard", json={
+        "original_request": "Video sintético de 60 segundos.", "requested_duration_seconds": 60,
+        "requirements": {},
+    })
+    assert blocked.status_code == 503
+    assert "Storyboard local no disponible" in blocked.json()["detail"]
+    saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
+        "original_request": "Video sintético de 60 segundos.", "requested_duration_seconds": 60,
+    })
+    assert saved.status_code == 200
+    assert saved.json()["technical_plan"]["segments"] == []
+    assert saved.json()["technical_plan"]["status"] == "local_model_required"
+    assert called == []
+    assert FakeComfyUIVideo.calls == 0
 
 
 def test_long_or_silent_generation_consents_are_independent(text_video, monkeypatch):
@@ -412,3 +613,8 @@ def test_studio_ui_keeps_project_scoped_text_to_video_contract():
     assert "saveTextVideoBrief" in source
     assert "allow_single_short_clip" in source
     assert "accept_silent_output" in source
+    assert "/text-to-video/storyboard/availability" in source
+    assert "/text-to-video/storyboard" in source
+    assert "async function analyzeTextVideoStoryboard" in source
+    assert "await loadTextVideoStoryboardAvailability()" in source
+    assert "Analizar y proponer storyboard local" in (Path(__file__).parents[2] / "backlot" / "ui" / "studio.html").read_text(encoding="utf-8")

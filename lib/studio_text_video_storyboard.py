@@ -1,0 +1,185 @@
+"""Local, source-grounded storyboard proposals for long Wan text-to-video requests."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from typing import Any
+
+from lib import production_studio as studio
+from lib.studio_text_video_brief import MAX_CLIP_SECONDS, MAX_DURATION_SECONDS, MAX_REQUEST_CHARS, MAX_REQUIREMENT_CHARS, REQUIREMENTS
+
+MAX_SCENES = 200
+SHOT_ROLES = {
+    "context": "Contexto", "detail": "Detalle", "action": "Acción",
+    "reaction": "Reacción", "transition": "Transición", "closing": "Cierre",
+}
+_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "required": ["duration_seconds", "requirements", "scenes"],
+    "properties": {
+        "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_DURATION_SECONDS},
+        "requirements": {"type": "object", "additionalProperties": False,
+                         "properties": {key: {"type": ["string", "null"]} for key in REQUIREMENTS}},
+        "scenes": {"type": "array", "minItems": 1, "maxItems": MAX_SCENES, "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["duration_seconds", "shot_role", "source_quotes", "clarification"],
+            "properties": {
+                "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_CLIP_SECONDS},
+                "shot_role": {"type": "string", "enum": list(SHOT_ROLES)},
+                "source_quotes": {"type": "array", "minItems": 1, "maxItems": 4,
+                                  "items": {"type": "string", "minLength": 1, "maxLength": MAX_REQUEST_CHARS}},
+                "clarification": {"type": ["object", "null"], "additionalProperties": False,
+                                  "required": ["question", "reason", "required"],
+                                  "properties": {
+                                      "question": {"type": "string", "maxLength": 500},
+                                      "reason": {"type": "string", "maxLength": 500},
+                                      "required": {"type": "boolean"},
+                                  }},
+            },
+        }},
+    },
+}
+
+
+def availability() -> dict[str, Any]:
+    config = studio.settings()
+    selected = config.get("model", "")
+    result = {"available": False, "model": selected or None, "runtime": "Ollama local", "requirements": []}
+    if not selected:
+        result["requirements"].append("Selecciona un modelo local instalado en Preferencias > Agente local.")
+        return result
+    try:
+        response = studio.local_request(config["ollama_url"], "/api/tags", timeout=3)
+        installed = [item.get("name") for item in response.get("models", []) if isinstance(item, dict)]
+    except Exception as exc:
+        result["requirements"].append(f"Ollama local no responde en {config['ollama_url']}: {type(exc).__name__}.")
+        return result
+    if selected not in installed:
+        result["requirements"].append(f"El modelo seleccionado «{selected}» no aparece instalado en Ollama.")
+        return result
+    result["available"] = True
+    return result
+
+
+def _source(value: object, name: str, sources: list[str]) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value) > MAX_REQUIREMENT_CHARS or "\\x00" in value:
+        raise ValueError(f"Requisito local no válido: {name}")
+    value = value.strip()
+    if value and not any(value in source for source in sources):
+        raise ValueError(f"El requisito «{name}» no aparece en las fuentes proporcionadas; se rechazó para no inventar datos")
+    return value
+
+
+def _validate(raw: object, original: str, requested: float | None, existing: dict) -> dict:
+    if not isinstance(raw, dict) or set(raw) != {"duration_seconds", "requirements", "scenes"}:
+        raise ValueError("La respuesta local no coincide con el esquema de storyboard")
+    duration = raw["duration_seconds"]
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not 0.1 <= duration <= MAX_DURATION_SECONDS:
+        raise ValueError("El modelo local no propuso una duración válida")
+    duration = float(duration)
+    if requested is not None and abs(duration - requested) > 0.01:
+        raise ValueError("El storyboard no coincide con la duración solicitada; el encargo original se conserva")
+    sources = [original] + [value for value in existing.values() if isinstance(value, str) and value]
+    supplied = raw["requirements"]
+    if not isinstance(supplied, dict) or set(supplied) - set(REQUIREMENTS):
+        raise ValueError("El modelo local devolvió requisitos desconocidos")
+    requirements = {key: _source(supplied.get(key), key, sources) for key in REQUIREMENTS}
+    requirements = {**requirements, **{key: existing[key] for key in REQUIREMENTS if existing.get(key)}}
+    scenes_raw = raw["scenes"]
+    count_limit = min(MAX_SCENES, max(1, math.ceil(duration / MAX_CLIP_SECONDS)))
+    if not isinstance(scenes_raw, list) or not 1 <= len(scenes_raw) <= count_limit:
+        raise ValueError("El modelo local no devolvió una estructura de escenas compatible")
+    scenes, cursor = [], 0.0
+    for index, item in enumerate(scenes_raw, 1):
+        if not isinstance(item, dict) or set(item) != {"duration_seconds", "shot_role", "source_quotes", "clarification"}:
+            raise ValueError(f"Escena {index}: esquema no válido")
+        length, role, quotes = item["duration_seconds"], item["shot_role"], item["source_quotes"]
+        if isinstance(length, bool) or not isinstance(length, (int, float)) or not 0.1 <= length <= MAX_CLIP_SECONDS:
+            raise ValueError(f"Escena {index}: el tramo excede el límite técnico interno de Wan")
+        if role not in SHOT_ROLES or not isinstance(quotes, list) or not quotes:
+            raise ValueError(f"Escena {index}: se requiere función visual y cita literal")
+        for quote in quotes:
+            if not isinstance(quote, str) or not quote.strip() or not any(quote in source for source in sources):
+                raise ValueError(f"Escena {index}: cita que no aparece en el texto fuente o requisitos")
+        clarification = item["clarification"]
+        question = reason = ""
+        required = False
+        if clarification is not None:
+            if (not isinstance(clarification, dict) or set(clarification) != {"question", "reason", "required"}
+                    or not isinstance(clarification["question"], str) or not clarification["question"].strip()
+                    or not isinstance(clarification["reason"], str) or not clarification["reason"].strip()
+                    or type(clarification["required"]) is not bool):
+                raise ValueError(f"Escena {index}: aclaración incompleta")
+            question, reason, required = clarification["question"].strip(), clarification["reason"].strip(), clarification["required"]
+        length = float(length)
+        description = f"{SHOT_ROLES[role]} basada en: " + " · ".join(f"«{quote.strip()}»" for quote in quotes)
+        scenes.append({"index": index, "start_seconds": round(cursor, 6), "end_seconds": round(cursor + length, 6),
+                       "duration_seconds": length, "description": description, "shot_role": role,
+                       "source_quotes": quotes, "question": question, "question_reason": reason,
+                       "question_required": required, "answer": "",
+                       "status": "requires_clarification" if question and required else "ready"})
+        cursor += length
+    if abs(cursor - duration) > 0.01:
+        raise ValueError("Las escenas no cubren la duración total solicitada")
+    config = studio.settings()
+    return {"target_duration_seconds": duration, "maximum_clip_seconds": MAX_CLIP_SECONDS,
+            "requirements": requirements, "segments": scenes,
+            "method": "ollama_local_json_schema", "model": config["model"],
+            "source_prompt_sha256": hashlib.sha256(original.encode("utf-8")).hexdigest(),
+            "generated_at": studio.now(), "status": "ready_for_review", "editable": True,
+            "source_prompt_preserved": True,
+            "notice": "Propuesta editable del modelo local, anclada a citas verificables. No se inició Wan ni se renderizó."}
+
+
+def propose(original: str, requested_duration: object, requirements: object) -> dict:
+    if not isinstance(original, str) or not original.strip() or len(original) > MAX_REQUEST_CHARS or "\\x00" in original:
+        raise ValueError(f"El encargo debe contener entre 1 y {MAX_REQUEST_CHARS} caracteres")
+    if requested_duration is None:
+        raise ValueError("Elige la duración total antes de proponer un storyboard")
+    if isinstance(requested_duration, bool) or not isinstance(requested_duration, (int, float)) or not 0.1 <= requested_duration <= MAX_DURATION_SECONDS:
+        raise ValueError("La duración solicitada no es válida")
+    if not isinstance(requirements, dict) or set(requirements) - set(REQUIREMENTS):
+        raise ValueError("Los requisitos del storyboard no son válidos")
+    existing = {}
+    for key in REQUIREMENTS:
+        value = requirements.get(key, "")
+        if not isinstance(value, str) or len(value) > MAX_REQUIREMENT_CHARS or "\\x00" in value:
+            raise ValueError(f"Requisito no válido: {key}")
+        existing[key] = value.strip()
+    ready = availability()
+    if not ready["available"]:
+        raise RuntimeError("Storyboard local no disponible: " + " ".join(ready["requirements"]))
+    config = studio.settings()
+    count = min(MAX_SCENES, math.ceil(float(requested_duration) / MAX_CLIP_SECONDS)) if requested_duration else MAX_SCENES
+    schema = {**_SCHEMA, "properties": {**_SCHEMA["properties"], "scenes": {
+        **_SCHEMA["properties"]["scenes"], "maxItems": max(1, count)}}}
+    duration_note = f"Duración total exacta elegida por el usuario: {requested_duration} segundos."
+    system = (
+        "Eres un planificador editorial de OPENMONTAGE. Responde exclusivamente JSON conforme al esquema. "
+        "No agregues personas, lugares, hechos, cifras, citas, acciones, afirmaciones médicas, medicamentos, dosis ni datos ausentes. "
+        "Cada source_quotes debe ser una subcadena literal exacta de original_request o de un requisito proporcionado. "
+        "No escribas prosa visual libre: el editor arma la descripción a partir de las citas y un rol de plano enumerado. "
+        "Sugiere orden y roles de plano; la propuesta es editable y nunca ejecuta el generador. "
+        "Formula como máximo una aclaración concreta por escena solo cuando cambie materialmente la fidelidad; explica por qué. "
+        "En asuntos médicos pide una fuente para cualquier afirmación específica y no des consejo clínico. "
+        "Reparte toda la duración entre escenas, cada una dentro del máximo técnico por solicitud Wan. " + duration_note
+    )
+    request_data = {"original_request": original, "requested_duration_seconds": requested_duration,
+                    "user_requirements": existing, "maximum_seconds_per_scene": MAX_CLIP_SECONDS}
+    response = studio.local_request(config["ollama_url"], "/api/chat", {
+        "model": config["model"], "stream": False, "keep_alive": 0, "format": schema,
+        "options": {"num_ctx": 8192, "num_predict": 4096, "temperature": 0},
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": json.dumps(request_data, ensure_ascii=False)}],
+    }, timeout=240)
+    content = response.get("message", {}).get("content") if isinstance(response, dict) else None
+    if not isinstance(content, str):
+        raise ValueError("Ollama local no devolvió contenido para el storyboard")
+    try:
+        decoded = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ValueError("La respuesta de Ollama no es JSON válido") from exc
+    return _validate(decoded, original, requested_duration, existing)

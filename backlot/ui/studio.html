@@ -105,10 +105,11 @@
               <label>Sonido solicitado<input id="text-video-sound" maxlength="2000" disabled></label>
             </div>
             <div id="text-video-brief-plan" class="inline-note" role="status" aria-live="polite"></div>
+            <div class="text-video-storyboard-actions"><button id="text-video-storyboard-generate" class="quiet-button" type="button" disabled>Analizar y proponer storyboard local</button><span id="text-video-storyboard-status" role="status" aria-live="polite">Comprueba el modelo local disponible; guardar no genera.</span></div>
             <details id="text-video-scenes-details" class="text-video-scenes-details">
-              <summary>Opciones avanzadas · escenas y dudas</summary>
-              <p>Wan genera tomas de hasta 5,0625 s. Completa una descripción por toma según el encargo. Esta vista aún no tiene análisis automático de ambigüedades y no inventa escenas. Si falta un detalle, escribe la pregunta y resuélvela antes de generar.</p>
-              <div id="text-video-scenes" class="text-video-scenes"></div><button id="text-video-add-scene" class="quiet-button" type="button" disabled>Añadir toma</button>
+              <summary>Opciones avanzadas · escenas y aclaraciones</summary>
+              <p>Cuando un modelo local esté disponible, Studio propone y distribuye la duración total según el workflow. Revisa o edita las escenas; las preguntas necesarias aparecen aquí. Guardar no inicia generaciones.</p>
+              <div id="text-video-scenes" class="text-video-scenes"></div><button id="text-video-add-scene" class="quiet-button" type="button" disabled>Añadir escena manual</button>
               <small id="text-video-scenes-limit">Guardar el encargo no consulta modelos ni inicia generaciones.</small>
             </details>
             <div class="text-video-consents">

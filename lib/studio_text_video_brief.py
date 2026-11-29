@@ -1,5 +1,6 @@
 """Project-scoped, non-generative brief persistence for local Wan T2V."""
 from __future__ import annotations
+import hashlib
 import math
 from pathlib import Path
 from lib import production_studio as studio, studio_editor as editor
@@ -23,7 +24,7 @@ def _paths(pid: str) -> tuple[Path, Path]:
 
 def _default() -> dict:
     return {
-        "version": "1.0", "original_request": "", "requested_duration_seconds": None,
+        "version": "1.0", "original_request": "", "requested_duration_seconds": None, "storyboard": None,
         "duration_origin": "not_specified",
         "requirements": {key: "" for key in REQUIREMENTS},
         "acknowledgements": {key: False for key in ACKNOWLEDGEMENTS},
@@ -47,46 +48,52 @@ def _duration(value: object) -> float | None:
         raise ValueError(f"La duración debe estar entre 0.1 y {MAX_DURATION_SECONDS} segundos")
     return float(value)
 
-def _segments(duration: float | None, authored: object = None) -> list[dict]:
+def _segments(duration: float | None, authored: object = None, original: str = "", requirements: dict | None = None) -> list[dict]:
+    """Validate user-edited/model-proposed scenes; never synthesize blank placeholders."""
     if duration is None:
         if authored:
             raise ValueError("Indica la duración solicitada antes de definir escenas")
         return []
     if authored is None:
-        authored = []
-    if not isinstance(authored, list) or len(authored) > 720:
-        raise ValueError("La lista de escenas no es válida")
+        return []
+    if not isinstance(authored, list) or len(authored) > 200:
+        raise ValueError("El plan de escenas debe contener como máximo 200 tomas")
+    sources = [original] + [value for value in (requirements or {}).values() if isinstance(value, str) and value]
     result = []
     start = 0.0
+    allowed = {"duration_seconds", "description", "question", "answer", "shot_role", "source_quotes", "question_reason", "question_required"}
     for index, item in enumerate(authored):
-        if not isinstance(item, dict) or set(item) - {"duration_seconds", "description", "question", "answer"}:
+        if not isinstance(item, dict) or set(item) - allowed:
             raise ValueError(f"Escena {index + 1}: campos no admitidos")
         length = _duration(item.get("duration_seconds"))
-        description = item.get("description", "")
-        question = item.get("question", "")
-        answer = item.get("answer", "")
         if length is None or length > MAX_CLIP_SECONDS:
             raise ValueError(f"Escena {index + 1}: cada toma Wan debe durar como máximo {MAX_CLIP_SECONDS:.4f} s")
-        description = _text(description, f"scenes[{index}].description", MAX_REQUIREMENT_CHARS)
-        question = _text(question, f"scenes[{index}].question", 1000)
-        answer = _text(answer, f"scenes[{index}].answer", 1000)
-        result.append({"index": index + 1, "start_seconds": round(start, 6),
-                       "end_seconds": round(start + length, 6), "duration_seconds": round(length, 6),
-                       "description": description.strip() or None, "question": question.strip(),
-                       "answer": answer.strip(),
-                       "status": "ready" if description.strip() and (not question.strip() or answer.strip()) else "requires_clarification" if question.strip() and not answer.strip() else "requires_scene_authoring"})
+        description = _text(item.get("description", ""), f"scenes[{index}].description", MAX_REQUIREMENT_CHARS).strip()
+        question = _text(item.get("question", ""), f"scenes[{index}].question", 1000).strip()
+        answer = _text(item.get("answer", ""), f"scenes[{index}].answer", 1000).strip()
+        quotes = item.get("source_quotes", [])
+        if not isinstance(quotes, list) or len(quotes) > 4 or any(not isinstance(q, str) or not q or not any(q in source for source in sources) for q in quotes):
+            raise ValueError(f"Escena {index + 1}: las citas deben aparecer literalmente en el encargo o sus requisitos")
+        role = item.get("shot_role")
+        if role is not None and role not in {"context", "detail", "action", "reaction", "transition", "closing"}:
+            raise ValueError(f"Escena {index + 1}: tipo de toma no admitido")
+        reason = _text(item.get("question_reason", ""), f"scenes[{index}].question_reason", 500).strip()
+        required = item.get("question_required", bool(question))
+        if type(required) is not bool:
+            raise ValueError(f"Escena {index + 1}: indicador de aclaración no válido")
+        status = "ready" if description and (not question or answer or not required) else "requires_clarification" if question and required and not answer else "requires_scene_authoring"
+        row = {"index": index + 1, "start_seconds": round(start, 6),
+               "end_seconds": round(start + length, 6), "duration_seconds": round(length, 6),
+               "description": description or None, "question": question, "answer": answer,
+               "question_reason": reason, "question_required": required, "status": status}
+        if role:
+            row["shot_role"] = role
+        if quotes:
+            row["source_quotes"] = quotes
+        result.append(row)
         start += length
-    if not result:
-        count = math.ceil(duration / MAX_CLIP_SECONDS)
-        if count > 720:
-            raise ValueError("La duración produciría demasiados tramos técnicos")
-        for index in range(count):
-            start = index * MAX_CLIP_SECONDS
-            length = min(MAX_CLIP_SECONDS, duration - start)
-            result.append({"index": index + 1, "start_seconds": round(start, 6),
-                           "end_seconds": round(start + length, 6), "duration_seconds": round(length, 6),
-                           "description": None, "question": "", "answer": "",
-                           "status": "requires_scene_authoring"})
+    if result and abs(start - duration) > 0.01:
+        raise ValueError("La suma de escenas debe coincidir con la duración solicitada")
     return result
 
 def get_brief(pid: str) -> dict:
@@ -102,7 +109,7 @@ def get_brief(pid: str) -> dict:
 def save_brief(pid: str, data: dict) -> dict:
     if not isinstance(data, dict):
         raise ValueError("Se requiere un objeto JSON")
-    allowed = {"original_request", "requested_duration_seconds", "requirements", "acknowledgements", "scenes"}
+    allowed = {"original_request", "requested_duration_seconds", "requirements", "acknowledgements", "scenes", "storyboard"}
     if set(data) - allowed:
         raise ValueError("El encargo contiene campos desconocidos")
     original = _text(data.get("original_request", ""), "original_request", MAX_REQUEST_CHARS)
@@ -122,17 +129,39 @@ def save_brief(pid: str, data: dict) -> dict:
     duration = _duration(data.get("requested_duration_seconds"))
     if not original.strip() and not any(value.strip() for value in requirements.values()):
         raise ValueError("Describe el vídeo antes de guardar el encargo")
-    segments = _segments(duration, data.get("scenes"))
+    storyboard = data.get("storyboard")
+    if storyboard is not None:
+        expected_storyboard = {"method", "model", "source_prompt_sha256", "generated_at", "status"}
+        if (not isinstance(storyboard, dict) or set(storyboard) != expected_storyboard
+                or storyboard.get("method") != "ollama_local_json_schema"
+                or not isinstance(storyboard.get("model"), str) or not storyboard["model"].strip()
+                or storyboard.get("status") != "ready_for_review"
+                or storyboard.get("source_prompt_sha256") != hashlib.sha256(original.encode("utf-8")).hexdigest()
+                or not isinstance(storyboard.get("generated_at"), str)):
+            raise ValueError("El storyboard no corresponde al texto fuente o no proviene del análisis local")
+    segments = _segments(duration, data.get("scenes"), original, requirements)
+    total = sum(float(row["duration_seconds"]) for row in segments)
+    duration_matches = bool(segments) and duration is not None and abs(total - duration) <= 0.01
+    scenes_ready = duration_matches and all(row.get("description") and (not row.get("question") or row.get("answer") or not row.get("question_required", True)) for row in segments)
+    if scenes_ready:
+        plan_status = "ready_for_scene_batch"
+    elif any(row.get("status") == "requires_clarification" for row in segments):
+        plan_status = "requires_clarification"
+    elif segments:
+        plan_status = "ready_for_review" if duration_matches else "duration_mismatch"
+    else:
+        plan_status = "local_model_required" if duration is not None else "duration_not_specified"
     brief = {
         "version": "1.0", "original_request": original,
         "requested_duration_seconds": duration,
         "duration_origin": "user_field" if duration is not None else "not_specified",
         "requirements": requirements, "acknowledgements": acknowledgements,
-        "technical_plan": {"status": ("ready_for_scene_batch" if segments and all(row.get("description") and (not row.get("question") or row.get("answer")) for row in segments) and abs(sum(row["duration_seconds"] for row in segments) - duration) <= 0.01 else "duration_mismatch" if segments and abs(sum(row["duration_seconds"] for row in segments) - duration) > 0.01 else "requires_scene_authoring") if segments else "duration_not_specified",
+        "storyboard": storyboard,
+        "technical_plan": {"status": plan_status,
                            "maximum_clip_seconds": MAX_CLIP_SECONDS, "segments": segments,
-                           "duration_matches": bool(segments) and abs(sum(row["duration_seconds"] for row in segments) - duration) <= 0.01,
-                           "scene_generation_available": bool(segments) and all(row.get("description") and (not row.get("question") or row.get("answer")) for row in segments) and abs(sum(row["duration_seconds"] for row in segments) - duration) <= 0.01,
-                           "assembly_available": bool(segments) and all(row.get("description") and (not row.get("question") or row.get("answer")) for row in segments) and abs(sum(row["duration_seconds"] for row in segments) - duration) <= 0.01},
+                           "duration_matches": duration_matches,
+                           "scene_generation_available": scenes_ready,
+                           "assembly_available": scenes_ready},
         "workflow_constraints_readable": True, "comfyui_preflight_performed": False,
         "required_models_checked": False,
     }
