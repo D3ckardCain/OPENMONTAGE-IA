@@ -407,6 +407,7 @@ def create_studio_router():
             if pid in agent.ACTIVE:raise HTTPException(409,'El agente ya trabaja en este proyecto.')
         return await asyncio.to_thread(agent.start,pid)
 
+    @router.post('/api/studio/projects/{pid}/{action}')
     async def action(pid:str,action:str,request:Request):
         await body(request)
         fn={'start':agent.start,'resume':agent.start,'stop':agent.stop,'approve':agent.approve}.get(action)
