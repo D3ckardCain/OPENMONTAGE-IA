@@ -84,12 +84,8 @@ def create_editor_router(body):
             raise HTTPException(409, str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(503, str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(503, str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(503, str(exc)) from exc
         except (ValueError, KeyError, TypeError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
