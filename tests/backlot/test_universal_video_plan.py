@@ -102,3 +102,95 @@ def test_agent_save_preserves_entire_original_request_and_transcript(tmp_path,mo
     assert saved["input"]==document["input"]
     assert saved["plan"]==proposal
     assert result["document"]["analysis"]["model"]=="fixture-local-model"
+
+
+
+def _scene(identifier, purpose):
+    return {"id":identifier,"purpose":purpose,"duration_seconds":4,"visual":"Descripción sintética",
+        "narration":"","on_screen_text":"","audio":"","resources":[],"method":"user_material",
+        "source_refs":["input.original_request"],"status":"draft"}
+
+
+def _studio_client(tmp_path, monkeypatch, project_id="qa-plan-api"):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backlot.studio_routes import create_studio_router
+    from lib import production_studio as studio
+    project = tmp_path / project_id
+    project.mkdir()
+    (project / "production_request.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(studio, "PROJECTS_DIR", tmp_path)
+    app = FastAPI()
+    app.include_router(create_studio_router())
+    return TestClient(app), project_id
+
+
+def test_studio_api_reopens_edited_approved_storyboard_without_starting_render(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from lib import production_agent as agent
+
+    client, project_id = _studio_client(tmp_path, monkeypatch)
+    start = Mock(side_effect=AssertionError("Plan approval must not start an agent or render"))
+    monkeypatch.setattr(agent, "start", start)
+
+    source = doc()
+    source["input"]["original_request"] = "Crear una historia desde una descripción libre."
+    source["input"]["transcript"] = "Texto fuente sintético completo."
+    source["plan"]["scenes"] = [_scene("scene-a", "Apertura"), _scene("scene-b", "Cierre")]
+    response = client.put(f"/api/studio/projects/{project_id}/video-plan", json=source)
+    assert response.status_code == 200, response.text
+
+    edited = response.json()["document"]
+    edited["plan"]["scenes"].reverse()
+    edited["plan"]["scenes"][0]["purpose"] = "Cierre revisado por el usuario"
+    edited["plan"]["status"] = "approved"
+    response = client.put(f"/api/studio/projects/{project_id}/video-plan", json=edited)
+    assert response.status_code == 200, response.text
+
+    reopened = client.get(f"/api/studio/projects/{project_id}/video-plan")
+    assert reopened.status_code == 200, reopened.text
+    saved = reopened.json()
+    assert saved["input"] == source["input"]
+    assert [scene["id"] for scene in saved["plan"]["scenes"]] == ["scene-b", "scene-a"]
+    assert saved["plan"]["scenes"][0]["purpose"] == "Cierre revisado por el usuario"
+    assert saved["plan"]["status"] == "approved"
+    start.assert_not_called()
+
+
+def test_studio_plan_analysis_without_local_model_blocks_and_preserves_manual_input(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from lib import production_agent as agent
+
+    client, project_id = _studio_client(tmp_path, monkeypatch, "qa-plan-no-model")
+    source = doc()
+    source["input"]["original_request"] = "Video educativo sintético sin campos obligatorios."
+    source["input"]["transcript"] = "Transcripción fuente intacta."
+    response = client.put(f"/api/studio/projects/{project_id}/video-plan", json=source)
+    assert response.status_code == 200, response.text
+
+    monkeypatch.setattr(plan, "model_readiness", lambda: {
+        "available": False, "model": None,
+        "reason": "Ollama local no responde; el modo manual sigue disponible."
+    })
+    start = Mock(side_effect=AssertionError("Unavailable local model must not start work"))
+    monkeypatch.setattr(agent, "start", start)
+
+    blocked = client.post(f"/api/studio/projects/{project_id}/video-plan/analyze", json={})
+    assert blocked.status_code == 409
+    assert "modo manual" in blocked.text
+    saved = client.get(f"/api/studio/projects/{project_id}/video-plan").json()
+    assert saved["input"] == source["input"]
+    assert saved["analysis"]["status"] == "not_requested"
+    assert saved["plan"]["status"] == "draft"
+    start.assert_not_called()
+
+
+def test_clarifications_are_explicitly_unresolved_or_safe_to_decide():
+    value = doc()
+    value["plan"]["questions"] = [
+        {"question":"¿Qué producto debe aparecer?","why_it_matters":"Evita atribuir una marca no indicada.","required":True,"safe_to_decide":False},
+        {"question":"¿Prefieres música o ambiente?","why_it_matters":"Es una preferencia creativa opcional.","required":False,"safe_to_decide":True},
+    ]
+    questions = plan.validate_document(value)["plan"]["questions"]
+    assert questions[0]["required"] and not questions[0]["safe_to_decide"]
+    assert not questions[1]["required"] and questions[1]["safe_to_decide"]
