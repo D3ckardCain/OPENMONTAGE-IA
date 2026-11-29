@@ -377,7 +377,7 @@ def create_studio_router():
     @router.get('/api/studio/video-plan/runtime')
     def video_plan_runtime():
         from lib.universal_video_plan import model_readiness
-        return model_readiness(invoke(studio.runtime_status))
+        return model_readiness()
 
     @router.get('/api/studio/projects/{pid}/video-plan')
     def video_plan_read(pid:str):
@@ -398,10 +398,11 @@ def create_studio_router():
         if await body(request):raise HTTPException(400,'La interpretación usa la entrada guardada del proyecto.')
         project=invoke(studio.project_path,pid);saved=invoke(read,pid)
         if not saved['input']['original_request'].strip() and not saved['input']['transcript'].strip():raise HTTPException(400,'Guarda primero una solicitud o transcripción.')
-        runtime=await asyncio.to_thread(studio.runtime_status);readiness=model_readiness(runtime)
+        readiness=await asyncio.to_thread(model_readiness)
         if not readiness['available']:raise HTTPException(409,readiness['reason'])
         request_data=studio.read_json(project/'production_request.json',{})
         if not request_data.get('pipeline'):raise HTTPException(409,'El análisis con agente requiere un proyecto con pipeline; el storyboard manual sigue disponible.')
+        if request_data.get('automatic') is True:raise HTTPException(409,'Este proyecto tiene etapas automáticas sin aprobación previa. Cambia a revisión guiada antes de iniciar el análisis.')
         with agent.ACTIVE_LOCK:
             if pid in agent.ACTIVE:raise HTTPException(409,'El agente ya trabaja en este proyecto.')
         return await asyncio.to_thread(agent.start,pid)

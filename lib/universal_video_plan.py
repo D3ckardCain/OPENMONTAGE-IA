@@ -62,14 +62,16 @@ def save(project_id,value):
     return {"saved":True,"project_id":project_id,"path":ARTIFACT,"document":normalized}
 
 
-def model_readiness(runtime):
-    if not isinstance(runtime,dict):
-        return {"available":False,"model":None,"reason":"No se pudo consultar el runtime local."}
-    settings=runtime.get("settings") if isinstance(runtime.get("settings"),dict) else {}
-    model=settings.get("model")
-    if runtime.get("ollama_ready") is True and isinstance(model,str) and model:
-        return {"available":True,"model":model,"reason":"Modelo local configurado y detectado."}
-    models=runtime.get("models") if isinstance(runtime.get("models"),list) else []
-    reason=("Ollama no responde o no hay modelos locales detectados." if not models else
-            "Hay modelos locales, pero ninguno configurado está listo.")
-    return {"available":False,"model":None,"reason":reason+" La entrada y el storyboard manual siguen disponibles."}
+def model_readiness(settings=None, request=None):
+    """Read only the configured Ollama model catalog on the local endpoint."""
+    settings = settings or studio.settings()
+    model = settings.get("model", "")
+    try:
+        reply = (request or studio.local_request)(settings["ollama_url"], "/api/tags", timeout=2)
+    except (OSError, ValueError, KeyError) as exc:
+        return {"available":False,"model":None,"reason":"Ollama local no responde: "+str(exc)[:180]+". La entrada y el storyboard manual siguen disponibles."}
+    models = [item.get("name") for item in reply.get("models", []) if isinstance(item, dict) and isinstance(item.get("name"), str)]
+    if model and model in models:
+        return {"available":True,"model":model,"models":models,"reason":"Modelo local configurado y detectado."}
+    reason = "No hay modelos locales detectados." if not models else ("No se seleccionó un modelo en Preferencias." if not model else "El modelo configurado no aparece en Ollama.")
+    return {"available":False,"model":None,"models":models,"reason":reason+" La entrada y el storyboard manual siguen disponibles."}
