@@ -521,7 +521,7 @@ refreshSystemMonitor();setInterval(refreshSystemMonitor,5000);
 
 // Wan 2.2 T2V is enabled only when the active Studio identity and the local
 // read-only preflight agree. Receipts, not browser paths, identify outputs.
-state.textToVideo={available:false,results:[],pendingId:null,sceneBatchId:null,busy:false,savingBrief:false,phase:'idle',epoch:0,brief:null,storyboardMeta:null,storyboardAvailability:null};
+state.textToVideo={available:false,results:[],pendingId:null,sceneBatchId:null,busy:false,savingBrief:false,phase:'idle',epoch:0,brief:null,storyboardMeta:null,storyboardAvailability:null,storyboardAnalyzing:false,storyboardSourceVersion:0};
 state.selectedGeneratedRequestId=null;
 const textVideoPendingKey=pid=>`openmontage.text-video.pending.${encodeURIComponent(pid)}`;
 const textVideoBatchKey=pid=>`openmontage.text-video.batch.${encodeURIComponent(pid)}`;
@@ -595,16 +595,32 @@ async function loadTextVideoStoryboardAvailability(){
   if(status&&!t.storyboardMeta)status.textContent=t.storyboardAvailability.available?'Modelo local listo · '+t.storyboardAvailability.model+'. El análisis solo propone; guardar no genera.':'Storyboard bloqueado · '+(t.storyboardAvailability.requirements||['Modelo local no disponible']).join(' ');
   textVideoControls();
 }
+function textVideoExplicitDuration(text){
+  if(typeof text!=='string')return null;
+  const match=text.match(/(?:^|\b)(\d+(?:[.,]\d+)?)\s*(segundos?|seg|seconds?|secs?|sec|s|minutos?|min|minutes?|mins?|horas?|hours?|h)\b/i);
+  if(!match)return null;
+  const amount=Number(match[1].replace(',','.'));if(!Number.isFinite(amount)||amount<=0)return null;
+  const unit=match[2].toLowerCase(),seconds=/^(?:minutos?|min|minutes?|mins?)$/.test(unit)?amount*60:/^(?:horas?|hours?|h)$/.test(unit)?amount*3600:amount;
+  return seconds>=0.1&&seconds<=3600?seconds:null;
+}
 async function analyzeTextVideoStoryboard(){
   const t=state.textToVideo,brief=textVideoBriefValues(),button=$('#text-video-storyboard-generate');
+  if(t.storyboardAnalyzing)return;
   if(!brief.original_request.trim()){const status=$('#text-video-storyboard-status');if(status)status.textContent='Escribe el encargo antes de analizar.';return}
   if(!t.storyboardAvailability?.available){const status=$('#text-video-storyboard-status');if(status)status.textContent='Storyboard bloqueado · '+(t.storyboardAvailability?.requirements||['Selecciona y comprueba un modelo Ollama local']).join(' ');return}
-  if(button)button.disabled=true;
-  const status=$('#text-video-storyboard-status');if(status)status.textContent='Analizando el encargo con el modelo local...';
+  const requestedDuration=Number.isFinite(brief.requested_duration_seconds)&&brief.requested_duration_seconds>0?brief.requested_duration_seconds:textVideoExplicitDuration(brief.original_request);
+  if(!requestedDuration){const status=$('#text-video-storyboard-status');if(status)status.textContent='Indica la duración total en el encargo o selecciónala antes de analizar.';return}
+  const sourceVersion=t.storyboardSourceVersion||0,sourcePrompt=brief.original_request;
+  t.storyboardAnalyzing=true;textVideoControls();
+  const status=$('#text-video-storyboard-status');if(status)status.textContent='Analizando el encargo actual con el modelo local...';
   try{
     const result=await req('/api/studio/editor/text-to-video/storyboard',{method:'POST',body:{
-      original_request:brief.original_request,requested_duration_seconds:brief.requested_duration_seconds,requirements:brief.requirements
+      original_request:sourcePrompt,requested_duration_seconds:requestedDuration,requirements:brief.requirements
     }});
+    if(sourceVersion!==(t.storyboardSourceVersion||0)||$('#text-to-video-prompt').value!==sourcePrompt){
+      if(status)status.textContent='El texto fuente cambió durante el análisis; vuelve a analizar la versión actual.';
+      return;
+    }
     const next={...brief,requested_duration_seconds:result.target_duration_seconds,requirements:{...brief.requirements,...result.requirements},
       storyboard:{method:result.method,model:result.model,source_prompt_sha256:result.source_prompt_sha256,generated_at:result.generated_at,status:'ready_for_review'},
       technical_plan:{status:'ready_for_review',maximum_clip_seconds:result.maximum_clip_seconds||5.0625,segments:result.segments,
@@ -616,7 +632,7 @@ async function analyzeTextVideoStoryboard(){
   }catch(error){
     t.storyboardMeta=null;
     if(status)status.textContent='Storyboard bloqueado · '+error.message+'. El texto original se conserva; no se generó un plan vacío.';
-  }finally{textVideoControls()}
+  }finally{t.storyboardAnalyzing=false;textVideoControls()}
 }
 function textVideoBriefPayloadEqual(a,b){
   if(!a||!b)return false;
@@ -664,7 +680,7 @@ function textVideoControls(){
   if(short)short.disabled=!projectReady||t.busy||!!t.pendingId||!!t.sceneBatchId||t.savingBrief;
   if(silent)silent.disabled=!projectReady||t.busy||!!t.pendingId||!!t.sceneBatchId||t.savingBrief;
   if(save)save.disabled=!projectReady||t.savingBrief||t.busy||!!t.pendingId||!!t.sceneBatchId;
-  const storyboardButton=$('#text-video-storyboard-generate');if(storyboardButton)storyboardButton.disabled=!projectReady||t.busy||t.savingBrief||!!t.pendingId||!!t.sceneBatchId||t.storyboardAvailability?.available!==true||!promptValue||!Number.isFinite(requested)||requested<=0;
+  const storyboardButton=$('#text-video-storyboard-generate');if(storyboardButton)storyboardButton.disabled=!projectReady||t.storyboardAnalyzing||t.storyboardAvailability?.available!==true||!promptValue;
   if(submit){
     submit.disabled=!usable||t.busy||!!t.pendingId||!!t.sceneBatchId||!promptValue||(needsLong?!allowShort&&!scenesReady:false)||(needsSilent&&!acceptSilent);
     submit.textContent=needsLong&&!allowShort?'Generar escenas y ensamblar':needsLong?'Generar un clip corto':'Generar en este proyecto';
@@ -676,7 +692,7 @@ function textVideoControls(){
   const note=$('#text-video-brief-plan');
   if(note&&t.brief?.technical_plan){
     const plan=t.brief.technical_plan,segments=plan.segments||[];
-    if(!Number.isFinite(requested)||requested<=0)note.textContent='Elige la duración total antes de analizar el storyboard.';
+    if(!Number.isFinite(requested)||requested<=0){const detected=textVideoExplicitDuration(promptValue);note.textContent=detected?'Duración indicada en el encargo: '+detected+' s.':'Indica la duración total en el encargo o en el selector.';}
     else if(!segments.length)note.textContent='El encargo se puede guardar sin aceptar una duración menor.';
     else if(needsLong)note.textContent=scenesReady?segments.length+' tomas completas · duración total '+requested+' s · listo para generar en serie y ensamblar.':segments.length+' tomas de hasta '+Number(plan.maximum_clip_seconds||5.0625).toFixed(4)+' s · completa cada descripción y ajusta la suma a '+requested+' s. Las tomas no se inventan.';
     else note.textContent='Límite por toma Wan: hasta '+Number(plan.maximum_clip_seconds||5.0625).toFixed(4)+' s.';
@@ -779,7 +795,7 @@ async function pollTextVideo(pid,id,epoch){
   state.textToVideo.busy=false;state.textToVideo.phase='uncertain';textVideoStatus('La espera superó el límite de consulta. El recibo se conserva; consulta su estado antes de repetir.',true);textVideoControls();
 }
 async function loadTextVideoProject(pid){
-  const epoch=++state.textToVideo.epoch;state.textToVideo.available=false;state.textToVideo.results=[];state.textToVideo.busy=false;state.selectedGeneratedRequestId=null;
+  const epoch=++state.textToVideo.epoch;state.textToVideo.available=false;state.textToVideo.results=[];state.textToVideo.busy=false;state.textToVideo.storyboardAnalyzing=false;state.textToVideo.storyboardSourceVersion=(state.textToVideo.storyboardSourceVersion||0)+1;state.selectedGeneratedRequestId=null;
   state.textToVideo.pendingId=loadPendingTextVideo(pid);state.textToVideo.sceneBatchId=loadPendingTextVideoBatch(pid);state.textToVideo.sceneBatchState=null;textVideoControls();renderTextVideoResults();
   await loadTextVideoStoryboardAvailability();
   if(epoch!==state.textToVideo.epoch||pid!==state.pid)return;
@@ -915,8 +931,14 @@ $('#text-video-storyboard-generate')?.addEventListener('click',analyzeTextVideoS
 $('#text-video-scenes')?.addEventListener('input',textVideoControls);
 $('#text-video-add-scene')?.addEventListener('click',()=>{const brief=state.textToVideo.brief;if(!brief?.technical_plan)return;const rows=textVideoBriefValues().scenes;const target=Number(brief.requested_duration_seconds)||0;const remaining=target-rows.reduce((sum,row)=>sum+row.duration_seconds,0);rows.push({duration_seconds:remaining>0?Math.min(5.0625,remaining):.1,description:'',question:'',answer:''});brief.technical_plan.segments=rows.map((row,index)=>({...row,index:index+1,status:row.description?'ready':'requires_scene_authoring'}));renderTextVideoScenes(brief);textVideoControls()});
 $('#text-video-batch-assemble')?.addEventListener('click',assembleTextVideoSceneBatch);
-$('#text-to-video-prompt')?.addEventListener('input',()=>{const t=state.textToVideo;if(!t.storyboardMeta)return;t.storyboardMeta=null;if(t.brief){t.brief.storyboard=null;t.brief.technical_plan={...t.brief.technical_plan,status:'local_model_required',segments:[],scene_generation_available:false,assembly_available:false};renderTextVideoScenes(t.brief)}const status=$('#text-video-storyboard-status');if(status)status.textContent='El encargo cambió; analiza de nuevo para proponer escenas. El texto escrito no se modifica.';textVideoControls()});
-['#text-to-video-prompt','#text-video-protagonist','#text-video-action','#text-video-place','#text-video-moment','#text-video-appearance','#text-video-secondary','#text-video-duration','#text-video-sound','#text-video-allow-short','#text-video-accept-silent'].forEach(selector=>$(selector)?.addEventListener('input',textVideoControls));
+$('#text-to-video-prompt')?.addEventListener('input',()=>{
+  const t=state.textToVideo;t.storyboardSourceVersion=(t.storyboardSourceVersion||0)+1;
+  const hadStoryboard=!!(t.storyboardMeta||t.brief?.storyboard);
+  if(hadStoryboard){t.storyboardMeta=null;t.brief.storyboard=null;t.brief.technical_plan={...t.brief.technical_plan,status:'local_model_required',segments:[],scene_generation_available:false,assembly_available:false};renderTextVideoScenes(t.brief);
+    const status=$('#text-video-storyboard-status');if(status)status.textContent='El texto fuente cambió; vuelve a analizar para proponer escenas.';}
+  textVideoControls();
+});
+['#text-video-protagonist','#text-video-action','#text-video-place','#text-video-moment','#text-video-appearance','#text-video-secondary','#text-video-duration','#text-video-sound','#text-video-allow-short','#text-video-accept-silent'].forEach(selector=>$(selector)?.addEventListener('input',textVideoControls));
 $('#text-video-allow-short')?.addEventListener('change',textVideoControls);
 $('#text-video-accept-silent')?.addEventListener('change',textVideoControls);
 $('#text-to-video-check')?.addEventListener('click',async()=>{const pid=state.pid;if(!pid)return;await loadTextVideoProject(pid)});

@@ -1979,14 +1979,24 @@ def test_long_wan_ui_proposes_editable_scenes_then_batches_without_short_consent
             "audio_tracks": [], "cues": [], "sources": {},
             "output": {"ratio": "16:9", "fps": 24, "fit": "pad"},
             "subtitle_style": {"size": 32, "position": "bottom", "mode": "soft"}}}
-    brief = {"version": "1.0", "original_request": "Video sintético de 10 segundos",
+    old_prompt = "Video sintético de 10 segundos"
+    brief = {"version": "1.0", "original_request": old_prompt,
         "requested_duration_seconds": 10, "duration_origin": "user_field",
         "requirements": {"protagonist": "", "action": "", "place": "", "moment": "",
             "appearance": "", "secondary_characters": "", "sound": ""},
         "acknowledgements": {"allow_single_short_clip": False, "accept_silent_output": False},
-        "storyboard": None,
-        "technical_plan": {"status": "local_model_required", "maximum_clip_seconds": 5.0625,
-            "segments": [], "scene_generation_available": False, "assembly_available": False},
+        "storyboard": {"method": "ollama_local_json_schema", "model": "qwen-local:latest",
+            "source_prompt_sha256": "a" * 64, "generated_at": "2026-11-29T00:00:00Z",
+            "status": "ready_for_review"},
+        "technical_plan": {"status": "ready_for_review", "maximum_clip_seconds": 5.0625,
+            "segments": [
+                {"index": 1, "start_seconds": 0, "end_seconds": 5, "duration_seconds": 5,
+                 "description": "Propuesta antigua A", "question": "", "answer": "",
+                 "source_quotes": [old_prompt], "status": "ready"},
+                {"index": 2, "start_seconds": 5, "end_seconds": 10, "duration_seconds": 5,
+                 "description": "Propuesta antigua B", "question": "", "answer": "",
+                 "source_quotes": [old_prompt], "status": "ready"}],
+            "scene_generation_available": True, "assembly_available": True},
         "workflow_constraints_readable": True, "comfyui_preflight_performed": False, "required_models_checked": False}
     calls = []
     batch_posts = []
@@ -2012,23 +2022,30 @@ def test_long_wan_ui_proposes_editable_scenes_then_batches_without_short_consent
         page.route(f"**/api/studio/comfy-history/projects/{pid}", lambda route: route.fulfill(json={"items": []}))
         page.route(f"**/api/studio/editor/{pid}/text-to-video/availability", lambda route: route.fulfill(json={"available": True, "profile": "wan22-14b-t2v-4step", "workflow": "wan22-t2v-4step.json", "required_models": 6}))
         page.route("**/api/studio/editor/text-to-video/storyboard/availability", lambda route: route.fulfill(json={"available": True, "model": "qwen-local:latest", "runtime": "Ollama local", "requirements": []}))
-        storyboard_plan = {"target_duration_seconds": 10, "maximum_clip_seconds": 5.0625,
-            "requirements": {"protagonist": None, "action": None, "place": None, "moment": None,
-                "appearance": None, "secondary_characters": None, "sound": None},
-            "segments": [
-                {"index": 1, "start_seconds": 0, "end_seconds": 5, "duration_seconds": 5,
-                 "description": "Contexto basada en: «Video sintético de 10 segundos»", "shot_role": "context",
-                 "source_quotes": ["Video sintético de 10 segundos"], "question": "", "question_reason": "",
-                 "question_required": False, "answer": "", "status": "ready"},
-                {"index": 2, "start_seconds": 5, "end_seconds": 10, "duration_seconds": 5,
-                 "description": "Cierre basada en: «Video sintético de 10 segundos»", "shot_role": "closing",
-                 "source_quotes": ["Video sintético de 10 segundos"], "question": "", "question_reason": "",
-                 "question_required": False, "answer": "", "status": "ready"}],
-            "method": "ollama_local_json_schema", "model": "qwen-local:latest",
-            "source_prompt_sha256": "b" * 64, "generated_at": "2026-11-29T00:00:00Z",
-            "status": "ready_for_review", "editable": True, "source_prompt_preserved": True,
-            "notice": "Propuesta local simulada; no se inició Wan."}
-        page.route("**/api/studio/editor/text-to-video/storyboard", lambda route: route.fulfill(json=storyboard_plan))
+        analysis_posts = []
+        def storyboard_route(route):
+            payload = route.request.post_data_json
+            analysis_posts.append(payload)
+            quote = payload["original_request"]
+            target = payload["requested_duration_seconds"]
+            route.fulfill(json={
+                "target_duration_seconds": target, "maximum_clip_seconds": 5.0625,
+                "requirements": {"protagonist": None, "action": None, "place": None, "moment": None,
+                    "appearance": None, "secondary_characters": None, "sound": None},
+                "segments": [
+                    {"index": 1, "start_seconds": 0, "end_seconds": 5, "duration_seconds": 5,
+                     "description": "Contexto basada en: «" + quote + "»", "shot_role": "context",
+                     "source_quotes": [quote], "question": "", "question_reason": "",
+                     "question_required": False, "answer": "", "status": "ready"},
+                    {"index": 2, "start_seconds": 5, "end_seconds": 10, "duration_seconds": 5,
+                     "description": "Cierre basada en: «" + quote + "»", "shot_role": "closing",
+                     "source_quotes": [quote], "question": "", "question_reason": "",
+                     "question_required": False, "answer": "", "status": "ready"}],
+                "method": "ollama_local_json_schema", "model": "qwen-local:latest",
+                "source_prompt_sha256": "b" * 64, "generated_at": "2026-11-29T00:00:00Z",
+                "status": "ready_for_review", "editable": True, "source_prompt_preserved": True,
+                "notice": "Propuesta local simulada; no se inició Wan."})
+        page.route("**/api/studio/editor/text-to-video/storyboard", storyboard_route)
         page.route(f"**/api/studio/editor/{pid}/text-to-video/results", lambda route: route.fulfill(json=[]))
 
         def brief_route(route):
@@ -2063,11 +2080,26 @@ def test_long_wan_ui_proposes_editable_scenes_then_batches_without_short_consent
 
         page.goto(f"{staged_backlot_server}/studio?project={pid}#video")
         page.locator("#mode-text-to-video").click()
-        rows = page.locator("#text-video-scenes .text-video-scene")
-        expect(rows).to_have_count(0)
-        page.locator("#text-video-storyboard-generate").click()
-        expect(rows).to_have_count(2)
         page.locator("#text-video-scenes-details summary").click()
+        rows = page.locator("#text-video-scenes .text-video-scene")
+        expect(rows).to_have_count(2)
+        prompt = page.locator("#text-to-video-prompt")
+        prompt.fill("Video actualizado de 10 segundos")
+        expect(page.locator("#text-video-storyboard-status")).to_contain_text("El texto fuente cambió")
+        expect(rows).to_have_count(0)
+        page.locator("#text-video-duration").fill("")
+        expect(page.locator("#text-video-allow-short")).not_to_be_checked()
+        expect(page.locator("#text-video-accept-silent")).not_to_be_checked()
+        expect(page.locator("#text-video-protagonist")).to_have_value("")
+        analyze = page.locator("#text-video-storyboard-generate")
+        expect(analyze).to_be_enabled()
+        analyze.click()
+        expect(rows).to_have_count(2)
+        assert len(analysis_posts) == 1
+        assert analysis_posts[0]["original_request"] == "Video actualizado de 10 segundos"
+        assert analysis_posts[0]["requested_duration_seconds"] == 10
+        assert page.locator("#text-to-video-prompt").input_value() == "Video actualizado de 10 segundos"
+        assert calls == [] and batch_posts == []
         page.locator("#text-video-scenes .text-video-scene textarea").nth(0).fill("Toma A: una sala geométrica vacía")
         page.locator("#text-video-scenes .text-video-scene textarea").nth(1).fill("Toma B: la misma sala con una ventana")
         submit = page.locator("#text-to-video-submit")
