@@ -194,6 +194,15 @@ def test_prompt_is_validated_before_comfyui(text_video, prompt):
     assert FakeComfyUIVideo.calls == 0
 
 
+def test_second_wan_job_is_rejected_while_another_receipt_is_active(text_video, monkeypatch):
+    client, pid, _ = text_video
+    monkeypatch.setitem(jobs.ACTIVE, (pid, "f" * 32), object())
+    response = post(client, pid, request_id="9" * 32)
+    assert response.status_code == 409
+    assert "generación Wan activa" in response.json()["detail"]
+    assert FakeComfyUIVideo.calls == 0
+
+
 def test_service_unavailable_is_reported_without_job(text_video):
     client, pid, fake = text_video
     fake.available = False
@@ -291,6 +300,103 @@ def test_long_or_silent_generation_consents_are_independent(text_video, monkeypa
     assert silent_unaccepted.status_code == 400 and "vídeo mudo" in silent_unaccepted.json()["detail"]
     assert FakeComfyUIVideo.calls == 0
 
+
+def test_explicit_scene_batch_generates_serially_and_assembles_once(text_video, monkeypatch):
+    import time
+    from lib import studio_text_video_scenes as batches
+
+    client, pid, _ = text_video
+    original = "Video educativo sintético de 10 segundos, conservar este encargo."
+    scenes = [
+        {"duration_seconds": 5, "description": "Toma inicial de una sala vacía iluminada suavemente."},
+        {"duration_seconds": 5, "description": "Toma final de la misma sala con un gráfico geométrico."},
+    ]
+    saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
+        "original_request": original, "requested_duration_seconds": 10,
+        "requirements": {}, "acknowledgements": {}, "scenes": scenes,
+    })
+    assert saved.status_code == 200
+    assert saved.json()["original_request"] == original
+    assert saved.json()["technical_plan"]["scene_generation_available"] is True
+    assert saved.json()["technical_plan"]["assembly_available"] is True
+
+    # The short-clip acknowledgement still cannot authorize a long request.
+    blocked = post(client, pid, request_id="c" * 32, allow_single_short_clip=False)
+    assert blocked.status_code == 400 and "escenas completas" in blocked.json()["detail"]
+
+    starts = []
+    assembled = []
+    availability_calls = []
+    monkeypatch.setattr(batches, "ACTIVE", {})
+    def available(project_id):
+        availability_calls.append(project_id)
+        return {"available": True}
+    monkeypatch.setattr(batches.clips, "availability", available)
+    def fake_start(project_id, data, *, scene_batch=False):
+        starts.append((project_id, data, scene_batch))
+        return {"request_id": data["request_id"], "state": "queued"}
+    monkeypatch.setattr(batches.clips, "start", fake_start)
+    monkeypatch.setattr(batches.clips, "status", lambda project_id, rid: {
+        "request_id": rid, "state": "completed",
+        "video_url": f"/api/studio/editor/{project_id}/text-to-video/requests/{rid}/video",
+    })
+    def fake_assemble(project_id, items, expected, batch_id):
+        assembled.append((project_id, items, expected, batch_id))
+        return {"revision": 1, "edit_decisions": {"cuts": []}, "clip_ids": ["a", "b"], "source_ids": ["c", "d"]}
+    monkeypatch.setattr(batches.editor, "register_generated_batch_and_add", fake_assemble)
+
+    batch_id = "d" * 32
+    response = client.post(f"/api/studio/editor/{pid}/text-to-video/scene-batches", json={
+        "request_id": batch_id, "scenes": scenes, "expected_revision": 0,
+        "accept_silent_output": False,
+    })
+    assert response.status_code == 202
+    for _ in range(100):
+        result = client.get(f"/api/studio/editor/{pid}/text-to-video/scene-batches/{batch_id}")
+        if result.status_code == 200 and result.json()["state"] in ("completed", "failed", "uncertain"):
+            break
+        time.sleep(.01)
+    assert result.json()["state"] == "completed"
+    assert result.json()["timeline"]["edit"]["revision"] == 1
+    assert [item[2] for item in starts] == [True, True]
+    assert all(item[1]["allow_single_short_clip"] is False for item in starts)
+    assert all(original in item[1]["prompt"] for item in starts)
+    assert scenes[0]["description"] in starts[0][1]["prompt"]
+    assert scenes[1]["description"] in starts[1][1]["prompt"]
+    assert len(assembled) == 1 and assembled[0][2:] == (0, batch_id)
+    assert [item["duration_seconds"] for item in assembled[0][1]] == [5, 5]
+
+    # An uncertain client retry with the same id reads the receipt and does not restart scenes.
+    duplicate = client.post(f"/api/studio/editor/{pid}/text-to-video/scene-batches", json={
+        "request_id": batch_id, "scenes": scenes, "expected_revision": 0,
+        "accept_silent_output": False,
+    })
+    assert duplicate.status_code == 202 and duplicate.json()["reused_request"] is True
+    listed = client.get(f"/api/studio/editor/{pid}/text-to-video/scene-batches")
+    assert listed.status_code == 200 and listed.json()[0]["request_id"] == batch_id
+    assert listed.json()[0]["state"] == "completed"
+    assert len(starts) == 2 and len(assembled) == 1
+    assert availability_calls == [pid]
+
+
+def test_scene_plan_requires_explicit_prompts_and_resolved_questions(text_video):
+    client, pid, _ = text_video
+    scenes = [
+        {"duration_seconds": 5, "description": "Toma A"},
+        {"duration_seconds": 5, "description": "Toma B", "question": "¿Qué texto debe verse?"},
+    ]
+    response = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
+        "original_request": "Petición original", "requested_duration_seconds": 10, "scenes": scenes,
+    })
+    assert response.status_code == 200
+    assert response.json()["technical_plan"]["scene_generation_available"] is False
+    assert response.json()["technical_plan"]["segments"][1]["status"] == "requires_clarification"
+    blocked = client.post(f"/api/studio/editor/{pid}/text-to-video/scene-batches", json={
+        "request_id": "e" * 32, "scenes": scenes, "expected_revision": 0, "accept_silent_output": False,
+    })
+    assert blocked.status_code == 400
+    assert "responde la pregunta pendiente" in blocked.json()["detail"]
+    assert FakeComfyUIVideo.calls == 0
 
 def test_studio_ui_keeps_project_scoped_text_to_video_contract():
     script = Path(__file__).parents[2] / "backlot" / "ui" / "studio.js"

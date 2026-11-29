@@ -1537,7 +1537,7 @@ def test_sports_failed_query_clears_previous_result_and_disables_copy(staged_bac
         browser.close()
 
 
-def test_wan_text_to_video_stays_disabled_until_backend_identity_matches(staged_backlot_server):
+def test_wan_text_to_video_draft_stays_editable_until_backend_identity_matches(staged_backlot_server):
     """An old resident backend must not trigger preflight or expose the prompt."""
     pid='qa-t2v-stale-backend'
     identity={'restart_required':True,'resident':{'sha256':'a'*64},'disk':{'sha256':'b'*64}}
@@ -1555,8 +1555,10 @@ def test_wan_text_to_video_stays_disabled_until_backend_identity_matches(staged_
         page.route('**/api/studio/editor/'+pid+'/text-to-video/availability',
                    lambda route:(preflight.append(route.request.url),route.fulfill(json={'available':True})))
         page.goto(staged_backlot_server+'/studio?project='+pid+'#video')
-        expect(page.locator('#mode-text-to-video')).to_be_disabled()
-        expect(page.locator('#text-to-video-prompt')).to_be_disabled()
+        expect(page.locator('#mode-text-to-video')).to_be_enabled()
+        expect(page.locator('#text-to-video-prompt')).to_be_enabled()
+        expect(page.locator('#text-video-brief-save')).to_be_enabled()
+        expect(page.locator('#text-to-video-submit')).to_be_disabled()
         expect(page.locator('#text-to-video-status')).to_contain_text('necesita activación')
         assert preflight==[]
         browser.close()
@@ -1572,6 +1574,15 @@ def test_wan_text_to_video_receipt_preview_and_add_use_project_scoped_api(staged
         'subtitle_style':{'size':32,'position':'bottom','mode':'soft'}}}
     posts=[]
     added=[]
+    brief_writes=[]
+    brief={
+        'version':'1.0','original_request':'','requested_duration_seconds':None,'duration_origin':'not_specified',
+        'requirements':{'protagonist':'','action':'','place':'','moment':'','appearance':'','secondary_characters':'','sound':''},
+        'acknowledgements':{'allow_single_short_clip':False,'accept_silent_output':False},
+        'technical_plan':{'status':'duration_not_specified','maximum_clip_seconds':5.0625,'segments':[],
+            'scene_generation_available':False,'assembly_available':False},
+        'workflow_constraints_readable':True,'comfyui_preflight_performed':False,'required_models_checked':False
+    }
     def video_url(request_id):
         return f'/api/studio/editor/{pid}/text-to-video/requests/{request_id}/video'
     with sync_playwright() as pw:
@@ -1586,6 +1597,17 @@ def test_wan_text_to_video_receipt_preview_and_add_use_project_scoped_api(staged
         page.route('**/api/studio/editor/'+pid+'/text-to-video/availability',
                    lambda route:route.fulfill(json={'available':True,'profile':'wan22-14b-t2v-4step',
                        'workflow':'wan22-t2v-4step.json','required_models':6}))
+        def brief_route(route):
+            if route.request.method=='PUT':
+                value=route.request.post_data_json
+                brief_writes.append(value)
+                brief.update(value)
+                brief.update(technical_plan={'status':'duration_not_specified','maximum_clip_seconds':5.0625,
+                    'segments':[],'scene_generation_available':False,'assembly_available':False})
+            route.fulfill(json=brief)
+        page.route('**/api/studio/editor/'+pid+'/text-to-video/brief',brief_route)
+        page.route('**/api/studio/editor/'+pid+'/text-to-video/scene-batches',
+                   lambda route:route.fulfill(json=[]))
         def list_results(route):
             if not posts:
                 route.fulfill(json=[])
@@ -1629,6 +1651,7 @@ def test_wan_text_to_video_receipt_preview_and_add_use_project_scoped_api(staged
         expect(page.locator('#text-to-video-status')).to_contain_text('Vídeo listo',timeout=5000)
         expect(page.locator('#text-to-video-results')).to_contain_text('Wan 2.2')
         assert len(posts)==1
+        assert len(brief_writes)==1 and brief_writes[0]['original_request']==prompt
         assert posts[0]['prompt']==prompt
         request_id=posts[0]['request_id']
         assert len(request_id)==32 and all(char in '0123456789abcdef' for char in request_id)
@@ -1788,6 +1811,13 @@ def test_t2v_availability_identity_and_saved_receipt_recovery(staged_backlot_ser
     availability = {"available": False, "reason": "Falta un modelo Wan del perfil"}
     result = {"request_id": request_id, "label": "QA sintético guardado", "bytes": 123456,
               "completed_at": "2026-11-28T00:00:00Z", "model": "wan22-14b-t2v-4step"}
+    brief = {"version": "1.0", "original_request": "Prompt QA corto",
+        "requested_duration_seconds": None,
+        "requirements": {"protagonist": "", "action": "", "place": "", "moment": "",
+            "appearance": "", "secondary_characters": "", "sound": ""},
+        "acknowledgements": {"allow_single_short_clip": False, "accept_silent_output": False},
+        "technical_plan": {"status": "duration_not_specified", "maximum_clip_seconds": 5.0625,
+            "segments": [], "scene_generation_available": False, "assembly_available": False}}
     calls = {"availability": 0, "results": 0, "video": 0, "submit": []}
 
     with sync_playwright() as pw:
@@ -1808,7 +1838,11 @@ def test_t2v_availability_identity_and_saved_receipt_recovery(staged_backlot_ser
 
         def t2v(route):
             url = route.request.url.split("?")[0]
-            if url.endswith("/availability"):
+            if url.endswith("/brief"):
+                route.fulfill(json=brief)
+            elif url.endswith("/scene-batches"):
+                route.fulfill(json=[])
+            elif url.endswith("/availability"):
                 calls["availability"] += 1
                 route.fulfill(json=availability)
             elif url.endswith("/results"):
@@ -1827,7 +1861,10 @@ def test_t2v_availability_identity_and_saved_receipt_recovery(staged_backlot_ser
         page.goto(f"{staged_backlot_server}/studio?project={pid}#video")
 
         mode = page.locator("#mode-text-to-video")
-        expect(mode).to_be_disabled()
+        expect(mode).to_be_enabled()
+        expect(page.locator("#text-to-video-prompt")).to_be_enabled()
+        expect(page.locator("#text-video-brief-save")).to_be_enabled()
+        expect(page.locator("#text-to-video-submit")).to_be_disabled()
         expect(page.locator("#text-to-video-status")).to_contain_text("activación")
         expect(page.locator("#backend-warning")).to_be_visible()
         assert calls == {"availability": 0, "results": 0, "video": 0, "submit": []}
@@ -1836,7 +1873,8 @@ def test_t2v_availability_identity_and_saved_receipt_recovery(staged_backlot_ser
         page.reload()
         expect(page.locator("#backend-warning")).to_be_hidden()
         expect(page.locator("#text-to-video-status")).to_contain_text("Falta un modelo Wan")
-        expect(mode).to_be_disabled()
+        expect(mode).to_be_enabled()
+        expect(page.locator("#text-to-video-submit")).to_be_disabled()
         assert calls["availability"] == 1
         assert calls["results"] == 0 and calls["submit"] == []
 
@@ -1925,4 +1963,110 @@ def test_video_inspector_exposes_shared_capability_gated_crossfade(staged_backlo
         identity["restart_required"]=True
         page.reload()
         expect(page.locator("#transition-panel")).to_have_count(0)
+        browser.close()
+
+
+def test_long_wan_ui_saves_explicit_scenes_then_batches_without_short_consent(staged_backlot_server):
+    """Browser transport is synthetic; no ComfyUI prompts, models, or media are used."""
+    import json
+    from copy import deepcopy
+
+    pid = "qa-t2v-scene-batch"
+    identity = {"restart_required": False, "resident": {"sha256": "a" * 64}, "disk": {"sha256": "a" * 64}}
+    edit = {"revision": 0, "undo": [], "redo": [], "events": [],
+        "workspace": {"project_path": "/projects/" + pid},
+        "edit_decisions": {"version": "1.0", "render_runtime": "ffmpeg", "cuts": [],
+            "audio_tracks": [], "cues": [], "sources": {},
+            "output": {"ratio": "16:9", "fps": 24, "fit": "pad"},
+            "subtitle_style": {"size": 32, "position": "bottom", "mode": "soft"}}}
+    brief = {"version": "1.0", "original_request": "Video sintético de 10 segundos",
+        "requested_duration_seconds": 10, "duration_origin": "user_field",
+        "requirements": {"protagonist": "", "action": "", "place": "", "moment": "",
+            "appearance": "", "secondary_characters": "", "sound": ""},
+        "acknowledgements": {"allow_single_short_clip": False, "accept_silent_output": False},
+        "technical_plan": {"status": "requires_scene_authoring", "maximum_clip_seconds": 5.0625,
+            "segments": [
+                {"index": 1, "start_seconds": 0, "end_seconds": 5, "duration_seconds": 5,
+                 "description": None, "question": "", "answer": "", "status": "requires_scene_authoring"},
+                {"index": 2, "start_seconds": 5, "end_seconds": 10, "duration_seconds": 5,
+                 "description": None, "question": "", "answer": "", "status": "requires_scene_authoring"}],
+            "scene_generation_available": False, "assembly_available": False},
+        "workflow_constraints_readable": True, "comfyui_preflight_performed": False, "required_models_checked": False}
+    calls = []
+    batch_posts = []
+    edit_after = deepcopy(edit)
+    edit_after["revision"] = 1
+    batch_result = {"request_id": "d" * 32, "project_id": pid, "state": "completed",
+        "requested_duration_seconds": 10, "scenes": [
+            {"index": 1, "state": "completed"}, {"index": 2, "state": "completed"}],
+        "timeline": {"edit": edit_after}}
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("OPENMONTAGE_TEST_CHROMIUM"))
+        page = browser.new_page()
+        page.on("pageerror", lambda error: pytest.fail(f"Error de página: {error}"))
+        page.route("**/api/health", lambda route: route.fulfill(json={"ok": True, "app": "backlot"}))
+        page.route("**/api/studio/identity", lambda route: route.fulfill(json=identity))
+        page.route("**/api/studio/bootstrap", lambda route: route.fulfill(json={"projects": [{"project_id": pid, "title": "QA escenas"}]}))
+        page.route("**/api/studio/storage", lambda route: route.fulfill(json={"available": True, "active_projects_dir": "fixture", "configured_projects_dir": "fixture"}))
+        page.route("**/api/studio/editor/capabilities", lambda route: route.fulfill(json={"commands": []}))
+        page.route("**/api/studio/editor/projects", lambda route: route.fulfill(json=[{"project_id": pid, "title": "QA escenas"}]))
+        page.route(f"**/api/studio/editor/{pid}", lambda route: route.fulfill(json=edit))
+        page.route(f"**/api/studio/editor/{pid}/render", lambda route: route.fulfill(json={"status": "idle"}))
+        page.route(f"**/api/studio/comfy-history/projects/{pid}", lambda route: route.fulfill(json={"items": []}))
+        page.route(f"**/api/studio/editor/{pid}/text-to-video/availability", lambda route: route.fulfill(json={"available": True, "profile": "wan22-14b-t2v-4step", "workflow": "wan22-t2v-4step.json", "required_models": 6}))
+        page.route(f"**/api/studio/editor/{pid}/text-to-video/results", lambda route: route.fulfill(json=[]))
+
+        def brief_route(route):
+            if route.request.method == "PUT":
+                value = route.request.post_data_json
+                calls.append("save")
+                brief.update(value)
+                segments = []
+                cursor = 0.0
+                for index, scene in enumerate(value["scenes"], 1):
+                    end = cursor + scene["duration_seconds"]
+                    segments.append({"index": index, "start_seconds": cursor, "end_seconds": end,
+                        **scene, "status": "ready"})
+                    cursor = end
+                brief["technical_plan"] = {"status": "ready_for_scene_batch", "maximum_clip_seconds": 5.0625,
+                    "segments": segments, "scene_generation_available": True, "assembly_available": True}
+            route.fulfill(json=brief)
+        page.route(f"**/api/studio/editor/{pid}/text-to-video/brief", brief_route)
+
+        def batch_route(route):
+            if route.request.method == "POST":
+                calls.append("batch")
+                batch_posts.append(route.request.post_data_json)
+                route.fulfill(status=202, json={"request_id": route.request.post_data_json["request_id"], "project_id": pid, "state": "queued"})
+            elif route.request.url.rstrip("/").endswith("/scene-batches"):
+                route.fulfill(json=[])
+            else:
+                result = {**batch_result, "request_id": route.request.url.rstrip("/").split("/")[-1]}
+                route.fulfill(json=result)
+        page.route(f"**/api/studio/editor/{pid}/text-to-video/scene-batches", batch_route)
+        page.route(f"**/api/studio/editor/{pid}/text-to-video/scene-batches/*", batch_route)
+
+        page.goto(f"{staged_backlot_server}/studio?project={pid}#video")
+        page.locator("#mode-text-to-video").click()
+        page.locator("#text-video-scenes-details summary").click()
+        rows = page.locator("#text-video-scenes .text-video-scene")
+        expect(rows).to_have_count(2)
+        page.locator("#text-video-scenes .text-video-scene textarea").nth(0).fill("Toma A: una sala geométrica vacía")
+        page.locator("#text-video-scenes .text-video-scene textarea").nth(1).fill("Toma B: la misma sala con una ventana")
+        submit = page.locator("#text-to-video-submit")
+        expect(submit).to_have_text("Generar escenas y ensamblar")
+        expect(submit).to_be_enabled()
+        expect(page.locator("#text-video-allow-short")).not_to_be_checked()
+        submit.click()
+        expect(page.locator("#text-to-video-status")).to_contain_text("Completado", timeout=5000)
+        assert calls == ["save", "batch"]
+        assert len(batch_posts) == 1
+        body = batch_posts[0]
+        assert body["expected_revision"] == 0
+        assert body["accept_silent_output"] is False
+        assert [scene["description"] for scene in body["scenes"]] == [
+            "Toma A: una sala geométrica vacía", "Toma B: la misma sala con una ventana"]
+        assert body["request_id"] and len(body["request_id"]) == 32
+        assert page.locator("#edit-revision").inner_text() == "Revisión 1"
         browser.close()

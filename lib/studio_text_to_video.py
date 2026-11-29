@@ -255,7 +255,7 @@ def _run(pid: str, request_id: str, prompt: str, tool, record_path: Path, output
                 pass
 
 
-def start(pid: str, data: dict) -> dict:
+def start(pid: str, data: dict, *, scene_batch: bool = False) -> dict:
     if not isinstance(data, dict):
         raise ValueError("Se requiere un objeto JSON")
     prompt = data.get("prompt")
@@ -266,7 +266,7 @@ def start(pid: str, data: dict) -> dict:
         raise ValueError(f"El prompt debe tener entre 1 y {MAX_PROMPT_CHARS} caracteres")
     if set(data) - {"prompt", "request_id", "allow_single_short_clip", "accept_silent_output"}:
         raise ValueError("La solicitud contiene campos desconocidos")
-    validate_generation(pid, data)
+    validate_generation(pid, data, scene_batch=scene_batch)
     request_id = _request_id(data.get("request_id"))
     prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
     project, folder, record_path, claim, output = _paths(pid, request_id)
@@ -277,6 +277,11 @@ def start(pid: str, data: dict) -> dict:
             if record.get("prompt_sha256") != prompt_hash:
                 raise editor.Conflict("request_id ya corresponde a otro prompt")
             return {**status(pid, request_id), "reused_request": True}
+        if not scene_batch:
+            import sys
+            batches = sys.modules.get("lib.studio_text_video_scenes")
+            if ACTIVE or (batches and batches.ACTIVE):
+                raise editor.Conflict("Ya hay una generación Wan activa; consulta su recibo antes de iniciar otra.")
         if claim.exists():
             raise editor.Conflict("Este trabajo tiene una reserva previa; consulta su estado antes de reintentar")
         if output.exists():
@@ -291,6 +296,10 @@ def start(pid: str, data: dict) -> dict:
         with studio.LOCK:
             if record_path.exists() or claim.exists() or output.exists():
                 raise editor.Conflict("La solicitud o su salida cambió durante la validación")
+            import sys
+            batches = sys.modules.get("lib.studio_text_video_scenes")
+            if ACTIVE or (not scene_batch and batches and batches.ACTIVE):
+                raise editor.Conflict("Ya hay una generación Wan activa; consulta su recibo antes de iniciar otra.")
             folder.mkdir(parents=True, exist_ok=True)
             output.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -305,6 +314,7 @@ def start(pid: str, data: dict) -> dict:
                 "workflow_path": workflow_path,
                 "relative_path": f"medios_generados/{output.name}",
                 "created_at": now, "updated_at": now,
+                "scene_batch": bool(scene_batch),
             }
             studio.save_json(record_path, record)
             thread = threading.Thread(

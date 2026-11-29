@@ -56,6 +56,47 @@ def create_editor_router(body):
         except (ValueError, KeyError, TypeError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @router.post('/{pid}/text-to-video/scene-batches', status_code=202)
+    async def text_to_video_scene_batch(pid: str, request: Request):
+        from starlette.concurrency import run_in_threadpool
+        from lib.studio_text_video_scenes import create
+        from lib.studio_text_to_video import GenerationUnavailable
+        try:
+            return await run_in_threadpool(create, pid, await body(request, 2000000))
+        except GenerationUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except editor.Conflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.get('/{pid}/text-to-video/scene-batches')
+    def text_to_video_scene_batches(pid: str):
+        from lib.studio_text_video_scenes import list_batches
+        return invoke(list_batches, pid)
+
+    @router.get('/{pid}/text-to-video/scene-batches/{batch_id}')
+    def text_to_video_scene_batch_status(pid: str, batch_id: str):
+        from lib.studio_text_video_scenes import status
+        return invoke(status, pid, batch_id)
+
+    @router.post('/{pid}/text-to-video/scene-batches/{batch_id}/assemble')
+    async def text_to_video_scene_batch_assemble(pid: str, batch_id: str, request: Request):
+        from lib.studio_text_video_scenes import assemble
+        data = await body(request, 2000)
+        if not isinstance(data, dict) or set(data) != {'revision'}:
+            raise HTTPException(400, 'La solicitud solo admite la revisión editable actual')
+        try:
+            return invoke(assemble, pid, batch_id, data['revision'])
+        except editor.Conflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @router.get('/{pid}/text-to-video/results')
     def text_to_video_results(pid: str):
         from lib.studio_text_to_video import completed_results

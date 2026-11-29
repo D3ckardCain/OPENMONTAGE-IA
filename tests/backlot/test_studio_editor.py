@@ -422,3 +422,62 @@ def test_hash_read_is_bounded_when_source_changes(content):
         def open(self,mode): return io.BytesIO(content)
     with pytest.raises(edit.Conflict): edit.digest(ChangingFile())
 
+
+def test_wan_scene_batch_registers_and_appends_all_clips_in_one_undoable_edit(project, monkeypatch):
+    import hashlib
+    pid, _, original_path = project
+    project_path = studio.project_path(pid)
+    outputs = []
+    for request_id, payload in (("1" * 32, b"synthetic-scene-one"), ("2" * 32, b"synthetic-scene-two")):
+        path = project_path / "medios_generados" / f"wan-t2v-{request_id}.mp4"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+        outputs.append((f"medios_generados/{path.name}", path, payload))
+    monkeypatch.setattr(edit, "probe", lambda path: {
+        "duration": 5.0625, "kind": "video", "audio": False, "width": 640, "height": 360,
+    })
+    monkeypatch.setattr(edit, "digest", lambda path: hashlib.sha256(path.read_bytes()).hexdigest())
+
+    batch_id = "e" * 32
+    result = edit.register_generated_batch_and_add(pid, [
+        {"path": outputs[0][0], "duration_seconds": 5},
+        {"path": outputs[1][0], "duration_seconds": 4.3125},
+    ], edit.state(pid)["revision"], batch_id)
+    cuts = result["edit_decisions"]["cuts"]
+    assert len(cuts) == 2
+    assert [cut["out_seconds"] for cut in cuts] == [5, 4.3125]
+    assert result["clip_ids"] == [cut["id"] for cut in cuts]
+    assert [cut["source"] for cut in cuts] == [row[0] for row in outputs]
+    assert [studio.project_path(pid).joinpath(row[0]).read_bytes() for row in outputs] == [row[2] for row in outputs]
+    assert original_path.read_bytes() == b"not-media: mocked probe, no AV fixture"
+
+    repeated = edit.register_generated_batch_and_add(pid, [
+        {"path": outputs[0][0], "duration_seconds": 5},
+        {"path": outputs[1][0], "duration_seconds": 4.3125},
+    ], result["revision"], batch_id)
+    assert repeated["reused_batch"] is True
+    assert repeated["revision"] == result["revision"]
+    assert len(repeated["edit_decisions"]["cuts"]) == 2
+
+    edit.command(pid, {"operation": "undo", "revision": result["revision"]})
+    assert edit.state(pid)["edit_decisions"]["cuts"] == []
+    edit.command(pid, {"operation": "redo", "revision": edit.state(pid)["revision"]})
+    assert [cut["out_seconds"] for cut in edit.state(pid)["edit_decisions"]["cuts"]] == [5, 4.3125]
+
+
+def test_wan_scene_batch_duration_mismatch_leaves_mount_unchanged(project, monkeypatch):
+    pid, _, _ = project
+    project_path = studio.project_path(pid)
+    path = project_path / "medios_generados" / f"wan-t2v-{'3' * 32}.mp4"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"synthetic mp4 bytes")
+    monkeypatch.setattr(edit, "probe", lambda _: {
+        "duration": 4.0, "kind": "video", "audio": False, "width": 640, "height": 360,
+    })
+    before = edit.state(pid)
+    with pytest.raises(ValueError, match="Wan entregó"):
+        edit.register_generated_batch_and_add(pid, [
+            {"path": f"medios_generados/{path.name}", "duration_seconds": 5},
+            {"path": f"medios_generados/wan-t2v-{'4' * 32}.mp4", "duration_seconds": 4},
+        ], before["revision"], "f" * 32)
+    assert edit.state(pid) == before

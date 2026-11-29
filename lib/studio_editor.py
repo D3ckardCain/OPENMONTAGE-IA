@@ -306,6 +306,81 @@ def register_generated_and_add(pid, relative, expected):
         return {**result, 'source_id': source_id, 'clip_id': clip_id}
 
 
+
+def register_generated_batch_and_add(pid, items, expected, batch_id):
+    """Validate and append a batch once, using its id as a durable edit idempotency key."""
+    import re
+    if not isinstance(items, list) or not 2 <= len(items) <= 200:
+        raise ValueError('El lote requiere entre 2 y 200 clips')
+    if not isinstance(batch_id, str) or not re.fullmatch(r'[a-f0-9]{32}', batch_id):
+        raise ValueError('El identificador del lote no es válido')
+    with guard(pid):
+        value = state(pid)
+        project = studio.project_path(pid)
+        existing = [clip for clip in value['edit_decisions']['cuts']
+                    if clip.get('generated_scene_batch_id') == batch_id]
+        if existing:
+            expected_paths = [item.get('path') if isinstance(item, dict) else None for item in items]
+            if [clip.get('source') for clip in existing] != expected_paths:
+                raise Conflict('El montaje ya contiene un lote con este ID y contenido distinto')
+            return {**value, 'source_ids': [clip.get('source_id') for clip in existing],
+                    'clip_ids': [clip.get('id') for clip in existing], 'reused_batch': True}
+        _revision(value, expected)
+        edl = deepcopy(value['edit_decisions'])
+        additions = []
+        tolerance = 1 / max(1, edl['output']['fps'])
+        for index, spec in enumerate(items):
+            if not isinstance(spec, dict) or set(spec) != {'path', 'duration_seconds'}:
+                raise ValueError(f'Clip {index + 1}: especificación no válida')
+            relative = spec['path']
+            target_duration = number(spec['duration_seconds'], .1, 81 / 16)
+            if not isinstance(relative, str) or not re.fullmatch(
+                r'medios_generados/wan-t2v-[a-f0-9]{32}\.mp4', relative
+            ):
+                raise ValueError(f'Clip {index + 1}: ruta de recibo Wan no válida')
+            path = media_path(project, relative, allow_generated=True)
+            if path.is_symlink():
+                raise ValueError(f'Clip {index + 1}: no se admiten medios enlazados')
+            before = identity(path)
+            if before['bytes'] <= 0 or before['bytes'] > 2_000_000_000:
+                raise ValueError(f'Clip {index + 1}: MP4 vacío o supera 2 GB')
+            info = probe(path)
+            sha = digest(path)
+            if before != identity(path):
+                raise Conflict(f'Clip {index + 1}: el medio cambió durante la importación')
+            source_duration = number(info.get('duration'), .001, 7200)
+            if target_duration > source_duration + tolerance:
+                raise ValueError(f'Clip {index + 1}: Wan entregó {source_duration:.3f} s y la escena requiere {target_duration:.3f} s')
+            source_id = next((key for key, source in edl['sources'].items()
+                              if source.get('path') == relative), None)
+            if source_id:
+                source = edl['sources'][source_id]
+                if source.get('sha256') != sha or source.get('bytes') != before['bytes']:
+                    raise Conflict(f'Clip {index + 1}: el medio registrado no coincide con el recibo')
+            else:
+                if len(edl['sources']) >= 200:
+                    raise ValueError('Límite local: 200 fuentes por proyecto')
+                source_id = uuid.uuid4().hex
+                edl['sources'][source_id] = {
+                    **info, **before, 'path': relative, 'sha256': sha,
+                    'original_name': path.name, 'imported_at': studio.now(),
+                    'origin': 'wan_t2v_receipt',
+                }
+            source = edl['sources'][source_id]
+            clip_id = uuid.uuid4().hex
+            end = min(target_duration, source_duration)
+            additions.append({'id': clip_id, 'source': source['path'], 'source_id': source_id,
+                'in_seconds': 0, 'out_seconds': end, 'speed': 1, 'muted': False,
+                'gain': 1, 'fade_in': 0, 'fade_out': 0, 'start_seconds': 0,
+                'generated_scene_batch_id': batch_id})
+        if len(edl['cuts']) + len(edl['audio_tracks']) + len(additions) > 200:
+            raise ValueError('Límite local: 200 clips por montaje')
+        edl['cuts'].extend(additions)
+        _validate_edit(edl)
+        result = _commit(pid, value, edl, 'user', 'add_generated_scene_batch')
+        return {**result, 'source_ids': [item['source_id'] for item in additions],
+                'clip_ids': [item['id'] for item in additions]}
+
 def _item(items, key):
     return next(item for item in items if item['id'] == key)
 
