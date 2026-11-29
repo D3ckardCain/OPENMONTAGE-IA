@@ -374,7 +374,38 @@ def create_studio_router():
                 project_id, kind=data['kind'], text=data['text'], source_type='user_statement',
                 source_ref=data['source_ref'], supersedes_id=data.get('supersedes_id')), pid)
 
-    @router.post('/api/studio/projects/{pid}/{action}')
+    @router.get('/api/studio/video-plan/runtime')
+    def video_plan_runtime():
+        from lib.universal_video_plan import model_readiness
+        return model_readiness(invoke(studio.runtime_status))
+
+    @router.get('/api/studio/projects/{pid}/video-plan')
+    def video_plan_read(pid:str):
+        from lib.universal_video_plan import read
+        return invoke(read,pid)
+
+    @router.put('/api/studio/projects/{pid}/video-plan')
+    async def video_plan_save(pid:str,request:Request):
+        from lib.universal_video_plan import save
+        data=await body(request,250000)
+        with agent.ACTIVE_LOCK:
+            if pid in agent.ACTIVE:raise HTTPException(409,'El agente está usando el proyecto; no se guardó el plan.')
+            return invoke(save,pid,data)
+
+    @router.post('/api/studio/projects/{pid}/video-plan/analyze')
+    async def video_plan_analyze(pid:str,request:Request):
+        from lib.universal_video_plan import read,model_readiness
+        if await body(request):raise HTTPException(400,'La interpretación usa la entrada guardada del proyecto.')
+        project=invoke(studio.project_path,pid);saved=invoke(read,pid)
+        if not saved['input']['original_request'].strip() and not saved['input']['transcript'].strip():raise HTTPException(400,'Guarda primero una solicitud o transcripción.')
+        runtime=await asyncio.to_thread(studio.runtime_status);readiness=model_readiness(runtime)
+        if not readiness['available']:raise HTTPException(409,readiness['reason'])
+        request_data=studio.read_json(project/'production_request.json',{})
+        if not request_data.get('pipeline'):raise HTTPException(409,'El análisis con agente requiere un proyecto con pipeline; el storyboard manual sigue disponible.')
+        with agent.ACTIVE_LOCK:
+            if pid in agent.ACTIVE:raise HTTPException(409,'El agente ya trabaja en este proyecto.')
+        return await asyncio.to_thread(agent.start,pid)
+
     async def action(pid:str,action:str,request:Request):
         await body(request)
         fn={'start':agent.start,'resume':agent.start,'stop':agent.stop,'approve':agent.approve}.get(action)

@@ -1,0 +1,75 @@
+"""Project-scoped universal video brief and storyboard contract.
+
+This module validates and persists plans; it does not make creative decisions,
+call a model, or trigger media generation.
+"""
+from copy import deepcopy
+from jsonschema import ValidationError
+from lib import production_studio as studio
+from schemas.artifacts import validate_artifact
+
+ARTIFACT = "artifacts/universal_video_plan.json"
+
+
+def empty_document():
+    return {"version":"1.0","input":{"original_request":"","transcript":"","options":{
+        "objective":"","platform":"","language":"","target_duration_seconds":None,"own_material":""}},
+        "analysis":{"status":"not_requested","model":None,"message":""},
+        "plan":{"status":"draft","facts":[],"suggestions":[],"questions":[],"scenes":[]}}
+
+
+def validate_document(value):
+    if not isinstance(value,dict):
+        raise ValueError("El plan universal debe ser un objeto JSON")
+    try:
+        validate_artifact("universal_video_plan",value)
+    except ValidationError as exc:
+        raise ValueError("Plan universal inválido: "+exc.message[:240]) from exc
+    if len(value["input"]["original_request"])>12000 or len(value["input"]["transcript"])>200000:
+        raise ValueError("Solicitud o transcripción supera el límite local")
+    ids=[s["id"] for s in value["plan"]["scenes"]]
+    if len(ids)!=len(set(ids)):
+        raise ValueError("Los identificadores de escena deben ser únicos")
+    if value["analysis"]["status"]=="completed" and not value["analysis"]["model"]:
+        raise ValueError("No se puede declarar análisis terminado sin identificar el modelo local")
+    if value["plan"]["status"]=="approved" and not value["plan"]["scenes"]:
+        raise ValueError("No se puede aprobar un plan sin escenas")
+    for fact in value["plan"]["facts"]:
+        if fact["source_type"]=="unsupported" and not fact["needs_confirmation"]:
+            raise ValueError("Un hecho sin respaldo debe quedar marcado para confirmación")
+        if fact["source_type"]=="source" and not fact["source_ref"]:
+            raise ValueError("Un hecho de fuente requiere referencia verificable")
+    return deepcopy(value)
+
+
+def read(project_id):
+    project=studio.project_path(project_id)
+    path=project/ARTIFACT
+    if path.is_symlink():
+        raise ValueError("El plan del proyecto no puede ser un enlace simbólico")
+    value=studio.read_json(path,None)
+    return empty_document() if value is None else validate_document(value)
+
+
+def save(project_id,value):
+    project=studio.project_path(project_id)
+    normalized=validate_document(value)
+    path=project/ARTIFACT
+    path.parent.mkdir(parents=True,exist_ok=True)
+    if path.is_symlink():
+        raise ValueError("El plan del proyecto no puede ser un enlace simbólico")
+    studio.save_json(path,normalized)
+    return {"saved":True,"project_id":project_id,"path":ARTIFACT,"document":normalized}
+
+
+def model_readiness(runtime):
+    if not isinstance(runtime,dict):
+        return {"available":False,"model":None,"reason":"No se pudo consultar el runtime local."}
+    settings=runtime.get("settings") if isinstance(runtime.get("settings"),dict) else {}
+    model=settings.get("model")
+    if runtime.get("ollama_ready") is True and isinstance(model,str) and model:
+        return {"available":True,"model":model,"reason":"Modelo local configurado y detectado."}
+    models=runtime.get("models") if isinstance(runtime.get("models"),list) else []
+    reason=("Ollama no responde o no hay modelos locales detectados." if not models else
+            "Hay modelos locales, pero ninguno configurado está listo.")
+    return {"available":False,"model":None,"reason":reason+" La entrada y el storyboard manual siguen disponibles."}
