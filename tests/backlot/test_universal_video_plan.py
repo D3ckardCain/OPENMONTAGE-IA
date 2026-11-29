@@ -13,9 +13,9 @@ def doc():
  ("Anuncio de un producto.","image"),
  ("Historia basada en transcripción.","user_material"),
 ])
-def test_free_brief_and_transcript_are_preserved(request,method):
+def test_free_brief_and_transcript_are_preserved(brief,method):
     value=doc()
-    value["input"]["original_request"]=request
+    value["input"]["original_request"]=brief
     value["input"]["transcript"]="Transcripción sintética exacta."
     value["plan"]["scenes"]=[{"id":"s1","purpose":"Contexto","duration_seconds":5,"visual":"",
      "narration":"","on_screen_text":"","audio":"","resources":[],"method":method,
