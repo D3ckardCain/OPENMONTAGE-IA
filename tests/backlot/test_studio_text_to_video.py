@@ -373,7 +373,7 @@ def test_local_storyboard_can_feed_internal_serial_batch_and_assembly(text_video
     saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
         "original_request": original, "requested_duration_seconds": 60,
         "storyboard": {key: plan[key] for key in ("method", "model", "source_prompt_sha256", "generated_at", "status")},
-        "scenes": plan["segments"],
+        "scenes": _editable_scenes(plan),
     })
     assert saved.status_code == 200, saved.text
 
@@ -394,7 +394,7 @@ def test_local_storyboard_can_feed_internal_serial_batch_and_assembly(text_video
 
     batch_id = "7" * 32
     started_response = client.post(f"/api/studio/editor/{pid}/text-to-video/scene-batches", json={
-        "request_id": batch_id, "scenes": plan["segments"], "expected_revision": 0,
+        "request_id": batch_id, "scenes": _editable_scenes(plan), "expected_revision": 0,
         "accept_silent_output": False,
     })
     assert started_response.status_code == 202, started_response.text
@@ -428,7 +428,7 @@ def test_local_storyboard_exposes_only_concrete_advanced_clarification(text_vide
     saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
         "original_request": original, "requested_duration_seconds": 60,
         "storyboard": {key: plan[key] for key in ("method", "model", "source_prompt_sha256", "generated_at", "status")},
-        "scenes": plan["segments"],
+        "scenes": _editable_scenes(plan),
     })
     assert saved.status_code == 200
     assert saved.json()["technical_plan"]["status"] == "requires_clarification"
