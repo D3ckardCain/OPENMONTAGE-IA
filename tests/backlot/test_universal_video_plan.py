@@ -79,3 +79,26 @@ def test_agent_transcript_reader_is_bounded_and_keeps_full_source(tmp_path,monke
     assert result["input"]["transcript_has_more"] is True
     assert result["input"]["transcript_characters"]==25000
     assert len(plan.read("qa-plan")["input"]["transcript"])==25000
+
+
+def test_agent_save_preserves_entire_original_request_and_transcript(tmp_path,monkeypatch):
+    from lib import production_studio as studio
+    monkeypatch.setattr(studio,"PROJECTS_DIR",tmp_path)
+    project=tmp_path/"qa-plan-preserve"
+    project.mkdir()
+    (project/"production_request.json").write_text("{}",encoding="utf-8")
+    document=doc()
+    document["input"]["original_request"]="Fuente íntegra del usuario."
+    document["input"]["transcript"]="Transcripción completa: "+"x"*25000
+    plan.save("qa-plan-preserve",document)
+    proposal=doc()["plan"]
+    proposal["scenes"]=[{"id":"scene-1","purpose":"Contexto","duration_seconds":3,
+      "visual":"Propuesta, no hecho observado","narration":"","on_screen_text":"",
+      "audio":"","resources":[],"method":"user_material","source_refs":["input.transcript"],
+      "status":"draft"}]
+    result=plan.save_agent_plan("qa-plan-preserve",proposal,
+      {"status":"completed","model":"fixture-local-model","message":"Fixture sintético; sin inferencia"})
+    saved=plan.read("qa-plan-preserve")
+    assert saved["input"]==document["input"]
+    assert saved["plan"]==proposal
+    assert result["document"]["analysis"]["model"]=="fixture-local-model"

@@ -97,3 +97,11 @@ def read_for_agent(project_id, offset=0, limit=12000):
         "analysis": document["analysis"],
         "plan": document["plan"],
     }
+
+
+def save_agent_plan(project_id, plan_value, analysis_value):
+    """Update agent-authored fields while retaining the full user source verbatim."""
+    document = read(project_id)
+    document["plan"] = plan_value
+    document["analysis"] = analysis_value
+    return save(project_id, document)
