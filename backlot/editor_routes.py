@@ -30,6 +30,16 @@ def create_editor_router(body):
         from lib.studio_text_to_video import availability
         return invoke(availability, pid)
 
+    @router.get('/{pid}/text-to-video/brief')
+    def text_to_video_brief(pid: str):
+        from lib.studio_text_video_brief import get_brief
+        return invoke(get_brief, pid)
+
+    @router.put('/{pid}/text-to-video/brief')
+    async def save_text_to_video_brief(pid: str, request: Request):
+        from lib.studio_text_video_brief import save_brief
+        return invoke(save_brief, pid, await body(request, 16000))
+
     @router.post('/{pid}/text-to-video', status_code=202)
     async def text_to_video(pid: str, request: Request):
         from starlette.concurrency import run_in_threadpool

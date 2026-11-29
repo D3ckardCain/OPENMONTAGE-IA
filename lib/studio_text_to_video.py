@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 
 from lib import production_studio as studio, studio_editor as editor
+from lib.studio_text_video_brief import validate_generation
 
 ACTIVE: dict[tuple[str, str], threading.Thread] = {}
 MAX_PROMPT_CHARS = 2000
@@ -263,8 +264,9 @@ def start(pid: str, data: dict) -> dict:
     prompt = prompt.strip()
     if not prompt or len(prompt) > MAX_PROMPT_CHARS or "\x00" in prompt:
         raise ValueError(f"El prompt debe tener entre 1 y {MAX_PROMPT_CHARS} caracteres")
-    if set(data) - {"prompt", "request_id"}:
-        raise ValueError("La solicitud solo admite prompt y request_id")
+    if set(data) - {"prompt", "request_id", "allow_single_short_clip", "accept_silent_output"}:
+        raise ValueError("La solicitud contiene campos desconocidos")
+    validate_generation(pid, data)
     request_id = _request_id(data.get("request_id"))
     prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
     project, folder, record_path, claim, output = _paths(pid, request_id)

@@ -65,8 +65,8 @@ def text_video(monkeypatch, tmp_path):
     return TestClient(create_app(), base_url="http://127.0.0.1"), pid, fake
 
 
-def post(client, pid, request_id="a" * 32, prompt="Nubes moviéndose lentamente"):
-    return client.post(f"/api/studio/editor/{pid}/text-to-video", json={"prompt": prompt, "request_id": request_id})
+def post(client, pid, request_id="a" * 32, prompt="Nubes moviéndose lentamente", **options):
+    return client.post(f"/api/studio/editor/{pid}/text-to-video", json={"prompt": prompt, "request_id": request_id, **options})
 
 
 def wait_for(client, pid, request_id, expected):
@@ -250,6 +250,48 @@ def test_tool_failure_and_unknown_request_have_clear_states(text_video):
     assert missing.status_code == 404
 
 
+
+def test_brief_save_reopens_technical_segments_without_generation(text_video):
+    client, pid, _ = text_video
+    original = "Video de 60 segundos sobre una atención hospitalaria."
+    saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
+        "original_request": original, "requested_duration_seconds": 60,
+        "requirements": {"place": "Hospital", "sound": "Ambiente suave"},
+        "acknowledgements": {},
+    })
+    assert saved.status_code == 200
+    brief = saved.json()
+    segments = brief["technical_plan"]["segments"]
+    assert brief["original_request"] == original
+    assert len(segments) == 12
+    assert round(sum(row["duration_seconds"] for row in segments), 6) == 60
+    assert max(row["duration_seconds"] for row in segments) <= 5.0625
+    assert all(row["description"] is None and row["status"] == "requires_scene_authoring" for row in segments)
+    assert brief["technical_plan"]["scene_generation_available"] is False
+    assert brief["technical_plan"]["assembly_available"] is False
+    assert brief["comfyui_preflight_performed"] is False
+    assert brief["required_models_checked"] is False
+    reopened = client.get(f"/api/studio/editor/{pid}/text-to-video/brief")
+    assert reopened.status_code == 200 and reopened.json() == brief
+    assert FakeComfyUIVideo.calls == 0
+    assert not (studio.project_path(pid) / "artifacts" / "text_to_video" / ("a" * 32 + ".json")).exists()
+
+
+def test_long_or_silent_generation_consents_are_independent(text_video, monkeypatch):
+    client, pid, _ = text_video
+    saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
+        "original_request": "A short test prompt", "requested_duration_seconds": 60,
+        "requirements": {"sound": "Música suave"},
+    })
+    assert saved.status_code == 200
+    monkeypatch.setattr(jobs, "_preflight", lambda tool: (_ for _ in ()).throw(AssertionError("preflight must not run")))
+    short_unaccepted = post(client, pid, allow_single_short_clip=False, accept_silent_output=True)
+    assert short_unaccepted.status_code == 400 and "clip corto" in short_unaccepted.json()["detail"]
+    silent_unaccepted = post(client, pid, allow_single_short_clip=True, accept_silent_output=False)
+    assert silent_unaccepted.status_code == 400 and "vídeo mudo" in silent_unaccepted.json()["detail"]
+    assert FakeComfyUIVideo.calls == 0
+
+
 def test_studio_ui_keeps_project_scoped_text_to_video_contract():
     script = Path(__file__).parents[2] / "backlot" / "ui" / "studio.js"
     source = script.read_text(encoding="utf-8")
@@ -261,3 +303,6 @@ def test_studio_ui_keeps_project_scoped_text_to_video_contract():
     assert "body:{revision:state.edit.revision}" in source
     assert "Se conserva la solicitud" in source
     assert "state.selectedGeneratedRequestId" in source
+    assert "saveTextVideoBrief" in source
+    assert "allow_single_short_clip" in source
+    assert "accept_silent_output" in source
