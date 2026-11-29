@@ -118,3 +118,5 @@
 .video-plan-interpretation li{padding:6px 0;border-top:1px solid var(--border,#2b3440);overflow-wrap:anywhere}
 .video-plan-interpretation p{margin:0 0 4px}
 .video-plan-interpretation small{display:block;color:var(--text-secondary,#aab4c4)}
+
+#notice:empty { display: none; }

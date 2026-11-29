@@ -161,7 +161,7 @@ if (location.hash === '#production') { if (productionProjectId) loadProjectRevie
 if (location.hash === '#references' && productionProjectId) loadReferenceContext();
 
 const followupApi = (path, body) => productionApi(path, body === undefined ? 'GET' : 'POST', body);
-const followupStatus = value => productionText('#production-message', value);
+const followupStatus = value => productionText('#notice', value);
 const activeProject = () => {
   if (productionProjectId) return productionProjectId;
   followupStatus('Crea o selecciona un proyecto antes de usar esta herramienta.');
