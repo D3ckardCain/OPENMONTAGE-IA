@@ -1966,7 +1966,7 @@ def test_video_inspector_exposes_shared_capability_gated_crossfade(staged_backlo
         browser.close()
 
 
-def test_long_wan_ui_saves_explicit_scenes_then_batches_without_short_consent(staged_backlot_server):
+def test_long_wan_ui_proposes_editable_scenes_then_batches_without_short_consent(staged_backlot_server):
     """Browser transport is synthetic; no ComfyUI prompts, models, or media are used."""
     import json
     from copy import deepcopy
@@ -1984,13 +1984,9 @@ def test_long_wan_ui_saves_explicit_scenes_then_batches_without_short_consent(st
         "requirements": {"protagonist": "", "action": "", "place": "", "moment": "",
             "appearance": "", "secondary_characters": "", "sound": ""},
         "acknowledgements": {"allow_single_short_clip": False, "accept_silent_output": False},
-        "technical_plan": {"status": "requires_scene_authoring", "maximum_clip_seconds": 5.0625,
-            "segments": [
-                {"index": 1, "start_seconds": 0, "end_seconds": 5, "duration_seconds": 5,
-                 "description": None, "question": "", "answer": "", "status": "requires_scene_authoring"},
-                {"index": 2, "start_seconds": 5, "end_seconds": 10, "duration_seconds": 5,
-                 "description": None, "question": "", "answer": "", "status": "requires_scene_authoring"}],
-            "scene_generation_available": False, "assembly_available": False},
+        "storyboard": None,
+        "technical_plan": {"status": "local_model_required", "maximum_clip_seconds": 5.0625,
+            "segments": [], "scene_generation_available": False, "assembly_available": False},
         "workflow_constraints_readable": True, "comfyui_preflight_performed": False, "required_models_checked": False}
     calls = []
     batch_posts = []
@@ -2015,6 +2011,24 @@ def test_long_wan_ui_saves_explicit_scenes_then_batches_without_short_consent(st
         page.route(f"**/api/studio/editor/{pid}/render", lambda route: route.fulfill(json={"status": "idle"}))
         page.route(f"**/api/studio/comfy-history/projects/{pid}", lambda route: route.fulfill(json={"items": []}))
         page.route(f"**/api/studio/editor/{pid}/text-to-video/availability", lambda route: route.fulfill(json={"available": True, "profile": "wan22-14b-t2v-4step", "workflow": "wan22-t2v-4step.json", "required_models": 6}))
+        page.route("**/api/studio/editor/text-to-video/storyboard/availability", lambda route: route.fulfill(json={"available": True, "model": "qwen-local:latest", "runtime": "Ollama local", "requirements": []}))
+        storyboard_plan = {"target_duration_seconds": 10, "maximum_clip_seconds": 5.0625,
+            "requirements": {"protagonist": None, "action": None, "place": None, "moment": None,
+                "appearance": None, "secondary_characters": None, "sound": None},
+            "segments": [
+                {"index": 1, "start_seconds": 0, "end_seconds": 5, "duration_seconds": 5,
+                 "description": "Contexto basada en: «Video sintético de 10 segundos»", "shot_role": "context",
+                 "source_quotes": ["Video sintético de 10 segundos"], "question": "", "question_reason": "",
+                 "question_required": False, "answer": "", "status": "ready"},
+                {"index": 2, "start_seconds": 5, "end_seconds": 10, "duration_seconds": 5,
+                 "description": "Cierre basada en: «Video sintético de 10 segundos»", "shot_role": "closing",
+                 "source_quotes": ["Video sintético de 10 segundos"], "question": "", "question_reason": "",
+                 "question_required": False, "answer": "", "status": "ready"}],
+            "method": "ollama_local_json_schema", "model": "qwen-local:latest",
+            "source_prompt_sha256": "b" * 64, "generated_at": "2026-11-29T00:00:00Z",
+            "status": "ready_for_review", "editable": True, "source_prompt_preserved": True,
+            "notice": "Propuesta local simulada; no se inició Wan."}
+        page.route("**/api/studio/editor/text-to-video/storyboard", lambda route: route.fulfill(json=storyboard_plan))
         page.route(f"**/api/studio/editor/{pid}/text-to-video/results", lambda route: route.fulfill(json=[]))
 
         def brief_route(route):
@@ -2049,9 +2063,11 @@ def test_long_wan_ui_saves_explicit_scenes_then_batches_without_short_consent(st
 
         page.goto(f"{staged_backlot_server}/studio?project={pid}#video")
         page.locator("#mode-text-to-video").click()
-        page.locator("#text-video-scenes-details summary").click()
         rows = page.locator("#text-video-scenes .text-video-scene")
+        expect(rows).to_have_count(0)
+        page.locator("#text-video-storyboard-generate").click()
         expect(rows).to_have_count(2)
+        page.locator("#text-video-scenes-details summary").click()
         page.locator("#text-video-scenes .text-video-scene textarea").nth(0).fill("Toma A: una sala geométrica vacía")
         page.locator("#text-video-scenes .text-video-scene textarea").nth(1).fill("Toma B: la misma sala con una ventana")
         submit = page.locator("#text-to-video-submit")
