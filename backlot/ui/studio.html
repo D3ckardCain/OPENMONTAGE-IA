@@ -47,6 +47,9 @@
         <button class="nav-item" data-module="avatars"><svg><use href="#i-user"/></svg><span>Avatares</span></button>
         <button class="nav-item" data-module="clips"><svg><use href="#i-scissors"/></svg><span>Clips y tráileres</span></button>
         <button class="nav-item" data-module="settings"><svg><use href="#i-settings"/></svg><span>Preferencias</span></button>
+        <button class="nav-item" data-module="production"><svg><use href="#i-plus"/></svg><span>Producción</span></button>
+        <button class="nav-item" data-module="references"><svg><use href="#i-search"/></svg><span>Referencias e imágenes</span></button>
+        <button class="nav-item" data-module="models"><svg><use href="#i-grid"/></svg><span>Modelos y discos</span></button>
         <button class="nav-item" data-module="queue"><svg><use href="#i-grid"/></svg><span>Cola</span></button>
         <button class="nav-item" data-module="finals"><svg><use href="#i-export"/></svg><span>Videos finales</span></button>
         <button class="nav-item" data-module="setup"><svg><use href="#i-settings"/></svg><span>Preparación del equipo</span></button>
@@ -54,7 +57,7 @@
       <div class="rail-bottom"><span class="local-dot"></span><span id="connection-label">Comprobando servidor…</span><button id="refresh-status" class="icon-button" aria-label="Actualizar estado"><svg><use href="#i-redo"/></svg></button></div>
     </aside>
     <main class="workspace">
-      <header class="topbar"><div class="crumb"><span>Studio</span><svg><use href="#i-chevron"/></svg><strong id="page-name">Vídeo</strong></div><span id="studio-button-help" class="button-context-help" role="tooltip" aria-live="polite" aria-atomic="true" hidden></span><div class="top-actions"><button id="agent-toggle" class="quiet-button" aria-expanded="false">Agente <span class="agent-led"></span></button><button id="top-new-project" class="primary-button"><svg><use href="#i-plus"/></svg><span>Nuevo proyecto</span></button></div></header>
+      <header class="topbar"><div class="crumb"><span>Studio</span><svg><use href="#i-chevron"/></svg><strong id="page-name">Vídeo</strong><span id="title" class="project-context-title"></span></div><span id="studio-button-help" class="button-context-help" role="tooltip" aria-live="polite" aria-atomic="true" hidden></span><div class="top-actions"><button id="agent-toggle" class="quiet-button" aria-expanded="false">Agente <span class="agent-led"></span></button><button id="top-new-project" class="primary-button"><svg><use href="#i-plus"/></svg><span>Nuevo proyecto</span></button></div></header>
       <div id="backend-warning" class="backend-warning" role="status" hidden><span class="warning-mark">!</span><span><strong>Studio necesita activación manual</strong><small>Esta pantalla está actualizada; el proceso actual declara una revisión de backend distinta. Las acciones de escritura quedan desactivadas hasta reiniciar Studio manualmente.</small></span><code id="identity-short"></code></div>
       <section id="module-video" class="module-page active" data-page="video">
         <div class="page-heading"><div><p class="eyebrow">ESPACIO DE EDICIÓN</p><h1>Vídeo</h1></div><div class="project-picker"><label for="project-select">Proyecto</label><select id="project-select"><option value="">Selecciona un proyecto</option></select><button id="new-project-inline" class="square-button" aria-label="Crear proyecto"><svg><use href="#i-plus"/></svg></button></div></div>
@@ -161,12 +164,46 @@
           <button id="setup-runtime-load" class="quiet-button" type="button">Editar rutas auxiliares</button><form id="setup-runtime-form" class="form-stack" hidden><div id="setup-runtime-fields"></div><button class="primary-button" type="submit">Guardar configuración del motor</button></form>
         </section></div>
       </section>
+      <section id="module-production" class="module-page" data-page="production" data-pane="production">
+        <div class="page-heading"><div><p class="eyebrow">ENCARGO Y REVISIÓN</p><h1>Producción</h1></div></div>
+        <div class="single-workspace"><section class="panel">
+          <article id="creation"><h2>De una idea a un video exportado</h2><p>Describe el encargo con tus palabras; el análisis puede preguntar lo que siga sin aclarar.</p>
+            <form id="create" class="form-stack">
+              <label>Título del proyecto<input name="title" maxlength="150" required></label>
+              <label>Qué video quieres producir<textarea name="brief" rows="5" maxlength="12000" required placeholder="Describe qué quieres comunicar. No necesitas completar campos temáticos."></textarea></label>
+              <div class="video-plan-options"><label>Pipeline<select name="pipeline"></select></label><label>Idioma objetivo<input name="language" value="es" required></label></div>
+              <details><summary>Opciones avanzadas · opcional</summary><label>Canal o video de referencia<input name="reference" maxlength="2000"></label><label>ID de importación de rendimiento<input name="performance_import_id" pattern="[0-9a-f]{32}" maxlength="32"></label><label><input name="automatic" type="checkbox"> Autorizar etapas locales sin aprobación intermedia; detener antes de publicar.</label></details>
+              <button class="primary-button" type="submit">Crear proyecto de producción</button>
+            </form>
+          </article>
+          <article id="production" hidden>
+            <h2 id="production-heading">Revisión del proyecto</h2><p id="status" role="status"></p><p id="message"></p>
+            <div id="render-verification" class="results-area"></div><div id="artifacts" class="results-area"></div><div id="outputs" class="results-area"></div>
+            <div class="compact-actions"><button id="production-start" class="primary-button" type="button">Iniciar / reanudar agentes</button><button id="retry-final-delivery" class="quiet-button" type="button">Reintentar entrega final</button></div><div id="delivery-retry-result" role="status"></div>
+          </article>
+        </section></div>
+      </section>
+      <section id="module-references" class="module-page" data-page="references" data-pane="references">
+        <div class="page-heading"><div><p class="eyebrow">ANÁLISIS LOCAL</p><h1>Referencias e imágenes</h1></div></div>
+        <div class="single-workspace"><section class="panel"><p>La descarga y el análisis solo ocurren al pulsar el botón; revisar el informe no repite el análisis.</p>
+          <label for="reference-url">Video de referencia</label><input id="reference-url" type="url" maxlength="2000">
+          <label><input id="reference-vision" type="checkbox" checked> Analizar fotogramas con visión local</label><label><input id="reference-transcribe" type="checkbox" checked> Transcribir audio localmente</label><label><input id="reference-summary" type="checkbox" checked> Preparar resumen local</label>
+          <label for="reference-vision-model">Modelo de visión local</label><input id="reference-vision-model" value="smolvlm">
+          <div class="compact-actions"><button id="reference-download" class="primary-button" type="button">Descargar y analizar</button><button id="reference-report" class="quiet-button" type="button">Revisar informe guardado</button></div><div id="reference-result" class="results-area" aria-live="polite"></div>
+        </section></div>
+      </section>
+      <section id="module-models" class="module-page" data-page="models" data-pane="models">
+        <div class="page-heading"><div><p class="eyebrow">FUENTES Y VERSIONES</p><h1>Modelos y aplicaciones</h1></div><button id="updates-load" class="quiet-button" type="button">Revisar fuentes de modelos y aplicaciones</button></div>
+        <div class="single-workspace"><section class="panel"><p>Las comparaciones son explícitas; nunca leen archivos locales ni instalan o actualizan por sí solas.</p><p id="notice" role="status" aria-live="polite"></p><div id="updates-result" class="results-area" aria-live="polite"><div class="empty-state">Revisa fuentes para consultar revisiones registradas.</div></div></section></div>
+      </section>
       <aside id="agent-drawer" class="agent-drawer" hidden><div class="drawer-head"><div><span class="overline">ASISTENCIA</span><h2>Agente</h2></div><button id="agent-close" class="icon-button" aria-label="Cerrar panel">×</button></div><div id="agent-status" class="inline-note" role="status" aria-live="polite">Elige un proyecto para ver su estado.</div><div id="agent-controls" class="agent-controls" hidden><button id="agent-start" type="button">Iniciar agente</button><button id="agent-stop" type="button">Solicitar detención</button><button id="agent-approve" type="button">Aprobar y continuar</button></div><div id="agent-action-result" class="agent-action-result" role="status" aria-live="polite"></div><section class="agent-project-context" aria-labelledby="agent-project-context-title"><h3 id="agent-project-context-title">Encargo del proyecto</h3><div id="agent-request" class="agent-request"><div class="empty-state">Elige un proyecto para ver su encargo.</div></div><h3>Aclaraciones guardadas</h3><ol id="agent-clarifications" class="agent-clarifications"><li class="empty-state">Elige un proyecto para ver sus aclaraciones.</li></ol><form id="agent-clarification-form" class="agent-clarification-form"><label for="agent-clarification-text">Añadir aclaración</label><textarea id="agent-clarification-text" maxlength="12000" rows="3" placeholder="Instrucción específica para este proyecto" required></textarea><button id="agent-clarification-save" class="quiet-button" type="submit" disabled title="Guarda una aclaración en este proyecto; no inicia al agente.">Guardar aclaración</button><small id="agent-clarification-status" role="status" aria-live="polite">Solo se guarda en el proyecto seleccionado. Las nuevas notas se bloquean mientras el agente trabaja.</small></form><section class="agent-memory-panel" aria-labelledby="agent-memory-title"><div class="agent-memory-heading"><h3 id="agent-memory-title">Memoria del proyecto</h3><div><button id="agent-memory-add" class="quiet-button" type="button" title="Añade una preferencia o decisión con su origen" disabled>Añadir</button><button id="agent-memory-refresh" class="icon-button" type="button" aria-label="Actualizar memoria del proyecto" title="Vuelve a leer la memoria local del proyecto">↻</button></div></div><p class="agent-memory-note">Solo este proyecto · no sustituye instrucciones · las correcciones crean una versión nueva.</p><p id="agent-memory-status" class="agent-memory-status" role="status" aria-live="polite">Elige un proyecto para consultar su memoria.</p><ol id="agent-memory-list" class="agent-memory-list" aria-label="Memoria local del proyecto"></ol><form id="agent-memory-form" class="agent-memory-form" hidden><label for="agent-memory-kind">Tipo</label><select id="agent-memory-kind"><option value="explicit_preference">Preferencia explícita</option><option value="creative_decision">Decisión creativa</option></select><label for="agent-memory-text">Contenido</label><textarea id="agent-memory-text" maxlength="4000" rows="3" required></textarea><label for="agent-memory-source">Referencia de origen</label><input id="agent-memory-source" maxlength="500" placeholder="conversation:message-id o receipt:id" required><div class="agent-memory-form-actions"><button class="quiet-button" type="button" id="agent-memory-cancel">Cancelar</button><button class="primary-button" type="submit" id="agent-memory-save" disabled>Guardar versión</button></div></form></section></section><ol id="agent-stages" class="agent-stage-list" aria-label="Etapas del proyecto" hidden></ol><div id="agent-artifacts" class="agent-artifact-list" aria-label="Artefactos y entregas" hidden></div><h3 class="agent-activity-heading">Actividad reciente</h3><div id="events" class="agent-activity" role="log" aria-live="polite" aria-relevant="additions text"><div class="empty-state">Elige un proyecto para ver su actividad local.</div></div><a href="#" id="agent-project-link">Elige un proyecto</a></aside>
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </main>
   </div>
   <script type="module" src="/ui/studio.js"></script>
   <script type="module" src="/ui/studio-operations.js"></script>
+  <script type="module" src="/ui/studio-production.js"></script>
+  <script type="module" src="/ui/studio-updates.js"></script>
   <script defer src="/ui/studio-help.js"></script>
 </body>
 </html>
