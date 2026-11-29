@@ -56,14 +56,14 @@ async function loadProjectReview() {
 }
 
 async function loadProductionBootstrap() {
+  const query = productionQuery;
+  document.querySelector('#create [name="title"]').value = (query.get('title') || '').slice(0, 150);
+  document.querySelector('#create [name="brief"]').value = (query.get('brief') || '').slice(0, 12000);
+  document.querySelector('#create [name="reference"]').value = (query.get('reference') || '').slice(0, 2000);
   try {
     const data = await productionApi('bootstrap');
     const field = document.querySelector('#create [name="pipeline"]');
     if (field && !field.options.length) field.replaceChildren(...(data.pipelines || []).map(item => new Option(item.name + ' · ' + item.stages.length + ' etapas', item.name)));
-    const query = productionQuery;
-    document.querySelector('#create [name="title"]').value = (query.get('title') || '').slice(0, 150);
-    document.querySelector('#create [name="brief"]').value = (query.get('brief') || '').slice(0, 12000);
-    document.querySelector('#create [name="reference"]').value = (query.get('reference') || '').slice(0, 2000);
   } catch (error) { productionText('#production-message', error.message); }
 }
 

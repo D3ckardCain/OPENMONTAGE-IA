@@ -366,7 +366,14 @@ def test_waveform_and_meter_use_decoded_data_with_explicit_mock_scope(staged_bac
         page.route('**/api/studio/editor/'+pid+'/render',lambda r:r.fulfill(json=fixture['render']))
         page.route('**/media/**',lambda r:r.fulfill(status=204))
         page.route('**/api/studio/editor/'+pid+'/source/**',lambda r:r.fulfill(status=204))
-        page.goto(staged_backlot_server+'/studio?project='+pid+'#audio')
+        page.goto(staged_backlot_server+'/studio?project='+pid+'#editor-advanced')
+        expect(page.locator('#module-editor-advanced')).to_be_visible()
+        expect(page.locator('#main-nav [data-module=video]')).to_be_visible()
+        page.locator('#main-nav [data-module=video]').click()
+        expect(page.locator('#universal-video-plan')).to_be_visible()
+        page.locator('#main-nav [data-module=editor-advanced]').click()
+        expect(page.locator('#module-editor-advanced')).to_be_visible()
+        page.locator('[data-editor-workspace=audio]').click()
         canvas=page.locator('.editor-track-waveform').first;expect(canvas).to_be_visible()
         assert canvas.evaluate('(c)=>c.getContext("2d").getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0)')
         page.locator('.editor-audio .editor-clip').first.click()
@@ -414,7 +421,9 @@ def test_advanced_timeline_uses_capabilities_and_atomic_model(staged_backlot_ser
             state['revision']+=1;state['edit_sha256']=editor.edit_digest(state['edit_decisions']);state['render_sha256']=editor.render_digest(state['edit_decisions'])
             route.fulfill(json=state)
         page.route('**/api/studio/editor/'+pid+'/command',command)
-        page.goto(staged_backlot_server+'/studio?project='+pid+'#video')
+        page.goto(staged_backlot_server+'/studio?project='+pid+'#editor-advanced')
+        expect(page.locator('#module-editor-advanced')).to_be_visible()
+        expect(page.locator('#main-nav [data-module=video]')).to_be_visible()
         expect(page.locator('#edit-player')).to_have_attribute('src',job['url'])
         clips=page.locator('.editor-video .editor-clip');clips.nth(0).click();clips.nth(1).click(modifiers=['Control'])
         if not supported:
@@ -425,12 +434,12 @@ def test_advanced_timeline_uses_capabilities_and_atomic_model(staged_backlot_ser
         assert page.locator('.editor-video [aria-pressed=true]').count()==2
         page.locator('#edit-duplicate').click();expect(clips).to_have_count(4)
         expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
-        page.locator('#edit-undo').click();expect(clips).to_have_count(2)
+        page.locator('#manual-editor #advanced-edit-undo').click();expect(clips).to_have_count(2)
         expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
         clips.nth(0).click();page.locator('#edit-delete-gap').click()
         expect(clips.nth(0)).to_contain_text('Vacío negro/silencio')
         expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
-        page.locator('#edit-undo').click();expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
+        page.locator('#manual-editor #advanced-edit-undo').click();expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
         page.locator('#edit-show-montage').click();expect(page.locator('#edit-player')).to_have_attribute('src',job['url'])
         expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
         page.locator('#edit-marker-add').click();expect(page.locator('.editor-marker')).to_have_count(1)
@@ -598,7 +607,9 @@ def test_effect_controls_commit_shared_edl_and_reopen(staged_backlot_server):
             state['revision']+=1;state['edit_sha256']=editor.edit_digest(state['edit_decisions']);state['render_sha256']=editor.render_digest(state['edit_decisions'])
             route.fulfill(json=state)
         page.route('**/api/studio/editor/'+pid+'/command',command)
-        page.goto(staged_backlot_server+'/studio?project='+pid+'#video')
+        page.goto(staged_backlot_server+'/studio?project='+pid+'#editor-advanced')
+        expect(page.locator('#module-editor-advanced')).to_be_visible()
+        expect(page.locator('#main-nav [data-module=video]')).to_be_visible()
         clips=page.locator('.editor-video .editor-clip');expect(clips).to_have_count(2);clips.nth(0).click()
         page.locator('#edit-transform-panel summary').click()
         form=page.locator('#edit-transform-form');form.locator('[name=fit]').select_option('crop')
@@ -622,7 +633,7 @@ def test_effect_controls_commit_shared_edl_and_reopen(staged_backlot_server):
         page.locator('#edit-reopen').click();expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
         assert output.locator('[name=width]').input_value()=='640'
         assert title.locator('[name=text]').input_value()=='Manual fixture title'
-        page.locator('#edit-undo').click();expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
+        page.locator('#manual-editor #advanced-edit-undo').click();expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
         assert 'audio_mix' not in state['edit_decisions']
         clips.nth(1).click();page.locator('#edit-transition-panel summary').click()
         page.locator('#edit-transition-form [name=duration_seconds]').fill('0.25')
@@ -640,7 +651,7 @@ def test_effect_controls_commit_shared_edl_and_reopen(staged_backlot_server):
         layer.locator('[name=opacity]').fill('0.5');layer.locator('[type=submit]').click()
         expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
         assert state['edit_decisions']['layers'][0]['opacity']==.5
-        page.locator('#edit-undo').click();expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
+        page.locator('#manual-editor #advanced-edit-undo').click();expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
         assert state['edit_decisions']['layers'][0]['opacity']==1
         page.locator('#edit-reopen').click();expect(page.locator('#manual-editor')).not_to_have_attribute('aria-busy','true')
         assert layer.locator('[name=opacity]').input_value()=='1'
