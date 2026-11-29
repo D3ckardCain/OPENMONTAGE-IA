@@ -7,7 +7,7 @@ def doc():
     return plan.empty_document()
 
 
-@pytest.mark.parametrize("request,method",[
+@pytest.mark.parametrize("brief,method",[
  ("Partido de fútbol; el uniforme solo es pertinente si se solicita.","user_material"),
  ("Vídeo educativo para pacientes de hospital.","user_material"),
  ("Anuncio de un producto.","image"),
