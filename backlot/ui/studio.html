@@ -171,8 +171,10 @@
             <form id="create" class="form-stack">
               <label>Título del proyecto<input name="title" maxlength="150" required></label>
               <label>Qué video quieres producir<textarea name="brief" rows="5" maxlength="12000" required placeholder="Describe qué quieres comunicar. No necesitas completar campos temáticos."></textarea></label>
-              <div class="video-plan-options"><label>Pipeline<select name="pipeline"></select></label><label>Idioma objetivo<input name="language" value="es" required></label></div>
-              <details><summary>Opciones avanzadas · opcional</summary><label>Canal o video de referencia<input name="reference" maxlength="2000"></label><label>ID de importación de rendimiento<input name="performance_import_id" pattern="[0-9a-f]{32}" maxlength="32"></label><label><input name="automatic" type="checkbox"> Autorizar etapas locales sin aprobación intermedia; detener antes de publicar.</label></details>
+              <div class="video-plan-options"><label>Pipeline<select name="pipeline"></select></label><label>Idioma objetivo<input name="production_language" value="es" required></label></div>
+              <label class="approval-control"><input name="automatic" type="checkbox"> Autorizar etapas locales sin aprobación intermedia; detener antes de publicar.</label>
+              <details><summary>Opciones avanzadas · opcional</summary><label>Canal o video de referencia<input name="reference" maxlength="2000"></label><label>ID de importación de rendimiento<input name="performance_import_id" pattern="[0-9a-f]{32}" maxlength="32"></label></details>
+            <p id="production-message" role="status" aria-live="polite"></p>
               <button class="primary-button" type="submit">Crear proyecto de producción</button>
             </form>
           </article>

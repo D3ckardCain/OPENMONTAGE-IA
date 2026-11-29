@@ -74,7 +74,7 @@ document.querySelector('#create').addEventListener('submit', async event => {
   const performance = String(values.get('performance_import_id') || '').trim();
   const body = {
     title: String(values.get('title') || '').trim(), brief: String(values.get('brief') || ''),
-    pipeline: String(values.get('pipeline') || ''), language: String(values.get('language') || 'es'),
+    pipeline: String(values.get('pipeline') || ''), language: String(values.get('production_language') || 'es'),
     reference: String(values.get('reference') || ''), automatic: form.elements.namedItem('automatic').checked
   };
   if (performance) body.performance_import_id = performance;
@@ -151,6 +151,11 @@ document.querySelector('#reference-download').addEventListener('click', async ev
 });
 document.querySelector('#reference-report').addEventListener('click', loadReferenceReport);
 
-document.querySelectorAll('.nav-item[data-module="references"]').forEach(button => button.addEventListener('click', () => { loadReferenceContext(); }));
-if (productionProjectId) { loadProjectReview(); loadReferenceContext(); }
-else loadProductionBootstrap();
+window.addEventListener('studio-module-change', event => {
+  if (event.detail === 'production') {
+    if (productionProjectId) loadProjectReview(); else loadProductionBootstrap();
+  }
+  if (event.detail === 'references' && productionProjectId) loadReferenceContext();
+});
+if (location.hash === '#production') { if (productionProjectId) loadProjectReview(); else loadProductionBootstrap(); }
+if (location.hash === '#references' && productionProjectId) loadReferenceContext();
