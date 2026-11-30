@@ -101,7 +101,7 @@ def _grounding_stems(value: str) -> set[str]:
 def _source(value: object, name: str, sources: list[str]) -> str:
     if value is None:
         return ""
-    if not isinstance(value, str) or len(value) > MAX_REQUIREMENT_CHARS or "\\x00" in value:
+    if not isinstance(value, str) or len(value) > MAX_REQUIREMENT_CHARS or "\x00" in value:
         raise ValueError(f"Requisito local no válido: {name}")
     value = value.strip()
     if not value:
@@ -213,7 +213,7 @@ def _decode_json_object(content: object) -> dict:
 
 
 def propose(original: str, requested_duration: object, requirements: object) -> dict:
-    if not isinstance(original, str) or not original.strip() or len(original) > MAX_REQUEST_CHARS or "\\x00" in original:
+    if not isinstance(original, str) or not original.strip() or len(original) > MAX_REQUEST_CHARS or "\x00" in original:
         raise ValueError(f"El encargo debe contener entre 1 y {MAX_REQUEST_CHARS} caracteres")
     if requested_duration is None:
         raise ValueError("Elige la duración total antes de proponer un storyboard")
@@ -224,7 +224,7 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
     existing = {}
     for key in REQUIREMENTS:
         value = requirements.get(key, "")
-        if not isinstance(value, str) or len(value) > MAX_REQUIREMENT_CHARS or "\\x00" in value:
+        if not isinstance(value, str) or len(value) > MAX_REQUIREMENT_CHARS or "\x00" in value:
             raise ValueError(f"Requisito no válido: {key}")
         existing[key] = value.strip()
     ready = availability()
