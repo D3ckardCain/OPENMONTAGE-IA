@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
+import unicodedata
 import urllib.error
 from typing import Any
 
@@ -69,14 +71,50 @@ def availability() -> dict[str, Any]:
     return result
 
 
+_GROUNDING_STOPWORDS = {
+    "a", "al", "algo", "algun", "alguna", "algunos", "algunas", "como", "con", "de", "del",
+    "el", "ella", "ellas", "ellos", "en", "entre", "es", "esta", "este", "esto", "la", "las",
+    "lo", "los", "mas", "o", "para", "por", "que", "se", "sin", "su", "sus", "un", "una",
+    "unas", "unos", "y", "the", "a", "an", "and", "as", "at", "by", "for", "from", "in",
+    "into", "of", "on", "or", "the", "to", "with",
+}
+
+
+def _grounding_stems(value: str) -> set[str]:
+    folded = "".join(char for char in unicodedata.normalize("NFKD", value.casefold())
+                     if not unicodedata.combining(char))
+    tokens = re.findall(r"[a-z0-9]+", folded)
+    stems = set()
+    suffixes = ("aciones", "imientos", "amiento", "imientos", "adoras", "adores", "acion",
+                "acion", "mente", "ando", "iendo", "ados", "adas", "idos", "idas",
+                "ado", "ada", "ido", "ida", "es", "os", "as", "s")
+    for token in tokens:
+        if token in _GROUNDING_STOPWORDS:
+            continue
+        stems.add(token)
+        for suffix in suffixes:
+            if token.endswith(suffix) and len(token) - len(suffix) >= 4:
+                stems.add(token[:-len(suffix)])
+    return stems
+
+
 def _source(value: object, name: str, sources: list[str]) -> str:
     if value is None:
         return ""
     if not isinstance(value, str) or len(value) > MAX_REQUIREMENT_CHARS or "\\x00" in value:
         raise ValueError(f"Requisito local no válido: {name}")
     value = value.strip()
-    if value and not any(value in source for source in sources):
-        raise ValueError(f"El requisito «{name}» no aparece en las fuentes proporcionadas; se rechazó para no inventar datos")
+    if not value:
+        return ""
+    folded_value = " ".join(unicodedata.normalize("NFKD", value.casefold())
+                            .encode("ascii", "ignore").decode("ascii").split())
+    folded_sources = [" ".join(unicodedata.normalize("NFKD", source.casefold())
+                               .encode("ascii", "ignore").decode("ascii").split()) for source in sources]
+    exact = any(folded_value in source for source in folded_sources)
+    candidate_terms = _grounding_stems(value)
+    source_terms = set().union(*(_grounding_stems(source) for source in sources)) if sources else set()
+    if not exact and (not candidate_terms or not candidate_terms.issubset(source_terms)):
+        raise ValueError(f"El requisito «{name}» contiene palabras sin respaldo en el encargo; se rechazó para no inventar datos")
     return value
 
 
