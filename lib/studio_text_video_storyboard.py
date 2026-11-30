@@ -19,26 +19,17 @@ SHOT_ROLES = {
 }
 _SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["duration_seconds", "requirements", "scenes"],
+    "required": ["duration_seconds", "scenes"],
     "properties": {
         "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_DURATION_SECONDS},
-        "requirements": {"type": "object", "additionalProperties": False,
-                         "properties": {key: {"type": ["string", "null"]} for key in REQUIREMENTS}},
         "scenes": {"type": "array", "minItems": 1, "maxItems": MAX_SCENES, "items": {
             "type": "object", "additionalProperties": False,
-            "required": ["duration_seconds", "shot_role", "source_quotes", "clarification"],
+            "required": ["duration_seconds", "shot_role", "source_quotes"],
             "properties": {
                 "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_DURATION_SECONDS},
                 "shot_role": {"type": "string", "enum": list(SHOT_ROLES)},
                 "source_quotes": {"type": "array", "minItems": 1, "maxItems": 4,
                                   "items": {"type": "string", "minLength": 1, "maxLength": MAX_REQUEST_CHARS}},
-                "clarification": {"type": ["object", "null"], "additionalProperties": False,
-                                  "required": ["question", "reason", "required"],
-                                  "properties": {
-                                      "question": {"type": "string", "maxLength": 500},
-                                      "reason": {"type": "string", "maxLength": 500},
-                                      "required": {"type": "boolean"},
-                                  }},
             },
         }},
     },
@@ -119,7 +110,7 @@ def _source(value: object, name: str, sources: list[str]) -> str:
 
 
 def _validate(raw: object, original: str, requested: float | None, existing: dict, model: str, method: str = "ollama_local_json_schema") -> dict:
-    if not isinstance(raw, dict) or set(raw) != {"duration_seconds", "requirements", "scenes"}:
+    if not isinstance(raw, dict) or not {"duration_seconds", "scenes"}.issubset(raw):
         raise ValueError("La respuesta local no coincide con el esquema de storyboard")
     duration = raw["duration_seconds"]
     if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not 0.1 <= duration <= MAX_DURATION_SECONDS:
@@ -128,18 +119,16 @@ def _validate(raw: object, original: str, requested: float | None, existing: dic
     if requested is not None and abs(duration - requested) > 0.01:
         raise ValueError("El storyboard no coincide con la duración solicitada; el encargo original se conserva")
     sources = [original] + [value for value in existing.values() if isinstance(value, str) and value]
-    supplied = raw["requirements"]
-    if not isinstance(supplied, dict) or set(supplied) - set(REQUIREMENTS):
-        raise ValueError("El modelo local devolvió requisitos desconocidos")
-    requirements = {key: _source(supplied.get(key), key, sources) for key in REQUIREMENTS}
-    requirements = {**requirements, **{key: existing[key] for key in REQUIREMENTS if existing.get(key)}}
+    # Requisitos y aclaraciones se mantienen vacíos por compatibilidad de almacenamiento;
+    # el modelo ya no los extrae ni puede bloquear el storyboard por esos campos.
+    requirements = {key: "" for key in REQUIREMENTS}
     scenes_raw = raw["scenes"]
     expected_count = min(MAX_SCENES, max(1, math.ceil(duration / MAX_CLIP_SECONDS)))
     if not isinstance(scenes_raw, list) or len(scenes_raw) != expected_count:
         raise ValueError(f"El modelo local debe proponer exactamente {expected_count} escenas para cubrir la duración solicitada")
     scenes, cursor = [], 0.0
     for index, item in enumerate(scenes_raw, 1):
-        if not isinstance(item, dict) or set(item) != {"duration_seconds", "shot_role", "source_quotes", "clarification"}:
+        if not isinstance(item, dict) or not {"duration_seconds", "shot_role", "source_quotes"}.issubset(item):
             raise ValueError(f"Escena {index}: esquema no válido")
         length, role, quotes = item["duration_seconds"], item["shot_role"], item["source_quotes"]
         if (isinstance(length, bool) or not isinstance(length, (int, float))
@@ -148,18 +137,10 @@ def _validate(raw: object, original: str, requested: float | None, existing: dic
         if role not in SHOT_ROLES or not isinstance(quotes, list) or not quotes:
             raise ValueError(f"Escena {index}: se requiere función visual y cita literal")
         for quote in quotes:
-            if not isinstance(quote, str) or not quote.strip() or not any(quote in source for source in sources):
-                raise ValueError(f"Escena {index}: cita que no aparece en el texto fuente o requisitos")
-        clarification = item["clarification"]
+            if not isinstance(quote, str) or not quote.strip() or quote not in original:
+                raise ValueError(f"Escena {index}: cita que no aparece literalmente en el encargo")
         question = reason = ""
         required = False
-        if clarification is not None:
-            if (not isinstance(clarification, dict) or set(clarification) != {"question", "reason", "required"}
-                    or not isinstance(clarification["question"], str) or not clarification["question"].strip()
-                    or not isinstance(clarification["reason"], str) or not clarification["reason"].strip()
-                    or type(clarification["required"]) is not bool):
-                raise ValueError(f"Escena {index}: aclaración incompleta")
-            question, reason, required = clarification["question"].strip(), clarification["reason"].strip(), clarification["required"]
         # Durations from local models are often rounded or exceed a clip limit.
         # Treat them as suggestions and distribute the requested total evenly.
         length = duration / expected_count
@@ -219,14 +200,9 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
         raise ValueError("Elige la duración total antes de proponer un storyboard")
     if isinstance(requested_duration, bool) or not isinstance(requested_duration, (int, float)) or not 0.1 <= requested_duration <= MAX_DURATION_SECONDS:
         raise ValueError("La duración solicitada no es válida")
-    if not isinstance(requirements, dict) or set(requirements) - set(REQUIREMENTS):
-        raise ValueError("Los requisitos del storyboard no son válidos")
+    # Se acepta el argumento por compatibilidad con clientes anteriores,
+    # pero no participa en el análisis ni bloquea el plan.
     existing = {}
-    for key in REQUIREMENTS:
-        value = requirements.get(key, "")
-        if not isinstance(value, str) or len(value) > MAX_REQUIREMENT_CHARS or "\x00" in value:
-            raise ValueError(f"Requisito no válido: {key}")
-        existing[key] = value.strip()
     ready = availability()
     if not ready["available"]:
         raise RuntimeError("Storyboard local no disponible: " + " ".join(ready["requirements"]))
@@ -241,16 +217,16 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
                      "entre ellas para respetar el límite técnico de cada clip.")
     system = (
         "Eres un planificador editorial de OPENMONTAGE. Responde exclusivamente JSON conforme al esquema. "
-        "No agregues personas, lugares, hechos, cifras, citas, acciones, afirmaciones médicas, medicamentos, dosis ni datos ausentes. "
-        "Cada source_quotes debe ser una subcadena literal exacta de original_request o de un requisito proporcionado. "
-        "No escribas prosa visual libre: el editor arma la descripción a partir de las citas y un rol de plano enumerado. "
+        "Interpreta el encargo completo como una instrucción editorial, no como un formulario de campos. "
+        "Propón visualmente las escenas que mejor representen lo pedido. No pidas aclaraciones ni devuelvas preguntas. "
+        "Si falta un dato específico, omítelo o usa una representación visual genérica coherente con el encargo; no inventes nombres, cifras, hechos, medicamentos, dosis ni afirmaciones clínicas. "
+        "Cada source_quotes debe ser una subcadena literal exacta del encargo original y justificar el tema de la escena. "
+        "La descripción puede traducir esa cita a una indicación visual clara, sin añadir hechos. "
         "Sugiere orden y roles de plano; la propuesta es editable y nunca ejecuta el generador. "
-        "Formula como máximo una aclaración concreta por escena solo cuando cambie materialmente la fidelidad; explica por qué. "
-        "En asuntos médicos pide una fuente para cualquier afirmación específica y no des consejo clínico. "
         "Reparte toda la duración entre escenas, cada una dentro del máximo técnico por solicitud Wan. " + duration_note
     )
     request_data = {"original_request": original, "requested_duration_seconds": requested_duration,
-                    "user_requirements": existing, "maximum_seconds_per_scene": MAX_CLIP_SECONDS}
+                    "maximum_seconds_per_scene": MAX_CLIP_SECONDS}
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": json.dumps(request_data, ensure_ascii=False)}]
     # Reserve enough context and output room for longer scene arrays.
