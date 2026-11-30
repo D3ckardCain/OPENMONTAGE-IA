@@ -620,7 +620,7 @@ async function analyzeTextVideoStoryboard(){
         duration_matches:true,scene_generation_available:false,assembly_available:false}};
     const durationInput=$('#text-video-duration');if(durationInput)durationInput.value=String(result.target_duration_seconds);
     fillTextVideoBrief(next);
-    if(status)status.textContent='Propuesta editable de '+result.model+'. Comprueba las citas y las aclaraciones; no se inició Wan.';
+    if(status)status.textContent='Propuesta de '+result.model+' lista para revisar; comprueba las citas y aclaraciones. No se inició Wan.';
     textVideoStatus('Storyboard local listo para revisar. Guardar conserva el encargo; generar es una acción separada.');
   }catch(error){
     t.storyboardMeta=null;

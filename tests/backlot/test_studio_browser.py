@@ -370,7 +370,7 @@ def test_waveform_and_meter_use_decoded_data_with_explicit_mock_scope(staged_bac
         expect(page.locator('#module-editor-advanced')).to_be_visible()
         expect(page.locator('#main-nav [data-module=video]')).to_be_visible()
         page.locator('#main-nav [data-module=video]').click()
-        expect(page.locator('#universal-video-plan')).to_be_visible()
+        expect(page.locator('#universal-video-plan')).to_be_hidden()
         page.locator('#main-nav [data-module=editor-advanced]').click()
         expect(page.locator('#module-editor-advanced')).to_be_visible()
         page.locator('[data-editor-workspace=audio]').click()
@@ -1966,8 +1966,8 @@ def test_video_inspector_exposes_shared_capability_gated_crossfade(staged_backlo
         browser.close()
 
 
-def test_long_wan_ui_proposes_editable_scenes_then_batches_without_short_consent(staged_backlot_server):
-    """Browser transport is synthetic; no ComfyUI prompts, models, or media are used."""
+def test_long_wan_ui_uses_prompt_and_only_asks_detected_clarifications(staged_backlot_server):
+    """Synthetic storyboard asks only an unresolved question; no Wan models or media are used."""
     import json
     from copy import deepcopy
 
@@ -2035,15 +2035,16 @@ def test_long_wan_ui_proposes_editable_scenes_then_batches_without_short_consent
                 "segments": [
                     {"index": 1, "start_seconds": 0, "end_seconds": 5, "duration_seconds": 5,
                      "description": "Contexto basada en: «" + quote + "»", "shot_role": "context",
-                     "source_quotes": [quote], "question": "", "question_reason": "",
-                     "question_required": False, "answer": "", "status": "ready"},
+                     "source_quotes": [quote], "question": "¿Debe aparecer el rostro del paciente?",
+                     "question_reason": "La solicitud no indica si debe mostrarse una persona identificable.",
+                     "question_required": True, "answer": "", "status": "requires_clarification"},
                     {"index": 2, "start_seconds": 5, "end_seconds": 10, "duration_seconds": 5,
                      "description": "Cierre basada en: «" + quote + "»", "shot_role": "closing",
                      "source_quotes": [quote], "question": "", "question_reason": "",
                      "question_required": False, "answer": "", "status": "ready"}],
                 "method": "ollama_local_json_schema", "model": "qwen-local:latest",
                 "source_prompt_sha256": "b" * 64, "generated_at": "2026-11-29T00:00:00Z",
-                "status": "ready_for_review", "editable": True, "source_prompt_preserved": True,
+                "status": "ready_for_review", "editable": False, "source_prompt_preserved": True,
                 "notice": "Propuesta local simulada; no se inició Wan."})
         page.route("**/api/studio/editor/text-to-video/storyboard", storyboard_route)
         page.route(f"**/api/studio/editor/{pid}/text-to-video/results", lambda route: route.fulfill(json=[]))
@@ -2080,30 +2081,35 @@ def test_long_wan_ui_proposes_editable_scenes_then_batches_without_short_consent
 
         page.goto(f"{staged_backlot_server}/studio?project={pid}#video")
         page.locator("#mode-text-to-video").click()
-        page.locator("#text-video-scenes-details summary").click()
         rows = page.locator("#text-video-scenes .text-video-scene")
         expect(rows).to_have_count(2)
+        expect(page.locator("#text-video-scenes-details")).to_be_hidden()
         prompt = page.locator("#text-to-video-prompt")
         prompt.fill("Video actualizado de 10 segundos")
-        expect(page.locator("#text-video-storyboard-status")).to_contain_text("El texto fuente cambió")
+        expect(page.locator("#text-video-storyboard-status")).to_contain_text("El prompt cambió")
         expect(rows).to_have_count(0)
-        page.locator("#text-video-duration").fill("")
+        expect(page.locator("#text-video-duration")).to_have_count(0)
+        expect(page.locator("#text-video-protagonist")).to_have_count(0)
         expect(page.locator("#text-video-allow-short")).not_to_be_checked()
         expect(page.locator("#text-video-accept-silent")).not_to_be_checked()
-        expect(page.locator("#text-video-protagonist")).to_have_value("")
         analyze = page.locator("#text-video-storyboard-generate")
         expect(analyze).to_be_enabled()
         analyze.click()
         expect(rows).to_have_count(2)
+        expect(page.locator("#text-video-scenes-details")).to_be_visible()
+        expect(page.locator("#text-video-scenes-summary")).to_contain_text("Aclaraciones necesarias")
         assert len(analysis_posts) == 1
         assert analysis_posts[0]["original_request"] == "Video actualizado de 10 segundos"
         assert analysis_posts[0]["requested_duration_seconds"] == 10
         assert page.locator("#text-to-video-prompt").input_value() == "Video actualizado de 10 segundos"
         assert calls == [] and batch_posts == []
-        page.locator("#text-video-scenes .text-video-scene textarea").nth(0).fill("Toma A: una sala geométrica vacía")
-        page.locator("#text-video-scenes .text-video-scene textarea").nth(1).fill("Toma B: la misma sala con una ventana")
+        expect(page.locator("#text-video-scenes .text-video-scene textarea")).to_have_count(0)
+        answer = rows.nth(0).locator("input[data-scene-field=answer]")
+        expect(answer).to_be_enabled()
         submit = page.locator("#text-to-video-submit")
         expect(submit).to_have_text("Generar escenas y ensamblar")
+        expect(submit).to_be_disabled()
+        answer.fill("Usar una toma de manos con guantes, sin mostrar rostros.")
         expect(submit).to_be_enabled()
         expect(page.locator("#text-video-allow-short")).not_to_be_checked()
         submit.click()
@@ -2114,7 +2120,9 @@ def test_long_wan_ui_proposes_editable_scenes_then_batches_without_short_consent
         assert body["expected_revision"] == 0
         assert body["accept_silent_output"] is False
         assert [scene["description"] for scene in body["scenes"]] == [
-            "Toma A: una sala geométrica vacía", "Toma B: la misma sala con una ventana"]
+            "Contexto basada en: «Video actualizado de 10 segundos»",
+            "Cierre basada en: «Video actualizado de 10 segundos»"]
+        assert body["scenes"][0]["answer"] == "Usar una toma de manos con guantes, sin mostrar rostros."
         assert body["request_id"] and len(body["request_id"]) == 32
         assert page.locator("#edit-revision").inner_text() == "Revisión 1"
         browser.close()
