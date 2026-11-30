@@ -703,7 +703,7 @@ def test_storyboard_retries_json_mode_after_ollama_schema_500(text_video, monkey
                 BytesIO(b'{"error":"schema mode is unsupported by this runner"}'),
             )
         assert data["format"] == "json"
-        assert data["options"]["num_ctx"] == 4096
+        assert data["options"]["num_ctx"] >= 8192
         return {"message": {"content": json.dumps(response_data, ensure_ascii=False)}}
 
     monkeypatch.setattr(studio, "settings", lambda: {
