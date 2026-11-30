@@ -723,10 +723,11 @@ def test_storyboard_retries_json_mode_after_ollama_schema_500(text_video, monkey
     assert FakeComfyUIVideo.calls == 0
 
 
-def test_legacy_prompt_fields_migrate_out_of_visible_prompt():
+def test_legacy_prompt_text_is_not_migrated_into_requirement_fields():
     script = Path(__file__).parents[2] / "backlot" / "ui" / "studio.js"
     source = script.read_text(encoding="utf-8")
-    assert "migrateLegacy:true" in source
+    assert "migrateLegacy:true" not in source
+    assert "brief.original_request=kept.join" not in source
     assert "brief.technical_plan={status:'analysis_required',segments:[]" in source
     assert "t.brief.technical_plan={status:'analysis_failed',segments:[]" in source
 
