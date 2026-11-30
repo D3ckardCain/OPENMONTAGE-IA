@@ -208,6 +208,7 @@ try {
     Invoke-Pip @("install", "--disable-pip-version-check", "--no-cache-dir", "--requirement", $dependencyFile)
 
     Save-State "verifying" "cuda-and-mmlab-smoke"
+    $verifyPath = Join-Path $RuntimeRoot "verify_musetalk_cuda.py"
     $verify = @'
 import json, sys
 from pathlib import Path
@@ -253,7 +254,9 @@ report = {
 Path(sys.argv[3]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
 '@
-    & $VenvPython "-c" $verify $SourceRoot $chosenModels $ReportPath
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($verifyPath, $verify, $utf8NoBom)
+    & $VenvPython $verifyPath $SourceRoot $chosenModels $ReportPath
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $ReportPath -PathType Leaf)) {
         throw "Falló la verificación CUDA/MuseTalk. El log y el entorno parcial se conservaron en $RuntimeRoot."
     }
