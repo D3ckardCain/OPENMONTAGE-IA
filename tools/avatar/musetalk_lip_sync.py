@@ -85,6 +85,7 @@ REQUIRED_MODEL_FILES = (
     "models/dwpose/dw-ll_ucoco_384.pth",
     "models/face-parse-bisent/79999_iter.pth",
     "models/face-parse-bisent/resnet18-5c106cde.pth",
+    "models/face-parse-bisent/s3fd-619a316812.pth",
 )
 REQUIRED_DISTRIBUTIONS = (
     "torch", "torchvision", "diffusers", "transformers", "mmcv", "mmengine",
