@@ -624,14 +624,26 @@ async function analyzeTextVideoStoryboard(){
     if(status)status.textContent='Storyboard bloqueado · '+error.message+'. Se conserva el texto original y no se usará un plan anterior.';
   }finally{t.storyboardAnalyzing=false;textVideoControls()}
 }
-function textVideoBriefPayloadEqual(a,b){
-  if(!a||!b)return false;
-  return JSON.stringify(a)===JSON.stringify({
-    original_request:b.original_request||'',
-    requested_duration_seconds:b.requested_duration_seconds??null,
-    requirements:b.requirements||{},
-    acknowledgements:b.acknowledgements||{}
+function textVideoBriefPayloadEqual(saved,payload){
+  if(!saved||!payload)return false;
+  const fields=['original_request','requested_duration_seconds','requirements','acknowledgements'];
+  for(const key of fields){
+    const left=key==='requirements'?saved[key]||{}:key==='acknowledgements'?saved[key]||{}:saved[key]??null;
+    const right=key==='requirements'?payload[key]||{}:key==='acknowledgements'?payload[key]||{}:payload[key]??null;
+    if(JSON.stringify(left)!==JSON.stringify(right))return false;
+  }
+  const cleanScene=scene=>({
+    duration_seconds:Number(scene.duration_seconds),
+    description:String(scene.description||'').trim(),
+    shot_role:scene.shot_role||'',
+    source_quotes:Array.isArray(scene.source_quotes)?scene.source_quotes:[],
+    question:'',answer:'',question_required:false,question_reason:''
   });
+  const savedScenes=saved.technical_plan?.segments||[],payloadScenes=payload.scenes||[];
+  if(JSON.stringify(savedScenes.map(cleanScene))!==JSON.stringify(payloadScenes.map(cleanScene)))return false;
+  const metaKeys=['method','model','source_prompt_sha256','generated_at','status'];
+  const cleanMeta=value=>value?Object.fromEntries(metaKeys.map(key=>[key,value[key]||''])):null;
+  return JSON.stringify(cleanMeta(saved.storyboard))===JSON.stringify(cleanMeta(payload.storyboard));
 }
 async function persistTextVideoBrief(pid,payload){
   return await req(textVideoRoot(pid)+'/brief',{method:'PUT',body:payload});
@@ -975,10 +987,12 @@ async function submitTextVideo(event){
   if(!long||brief.acknowledgements.allow_single_short_clip){
     if(!prompt.trim()||prompt.length>2000||prompt.includes('\0')){textVideoStatus('El prompt del clip corto debe tener entre 1 y 2000 caracteres.',true);return}
   }
-  t.savingBrief=true;textVideoControls();
-  try{const saved=await persistTextVideoBrief(pid,brief);fillTextVideoBrief(saved)}
-  catch(error){t.savingBrief=false;textVideoControls();textVideoStatus('No se guardó el encargo; no se envió el prompt: '+error.message,true);return}
-  t.savingBrief=false;
+  if(!textVideoBriefPayloadEqual(t.brief,brief)){
+    t.savingBrief=true;textVideoControls();
+    try{const saved=await persistTextVideoBrief(pid,brief);fillTextVideoBrief(saved)}
+    catch(error){t.savingBrief=false;textVideoControls();textVideoStatus('No se guardó el encargo; no se envió el prompt: '+error.message,true);return}
+    t.savingBrief=false;
+  }
   if(long&&!brief.acknowledgements.allow_single_short_clip){
     const id=newTextVideoRequestId();
     try{localStorage.setItem(textVideoBatchKey(pid),id)}catch{textVideoStatus('No se pudo guardar el ID del lote; no se envió ninguna escena.',true);textVideoControls();return}
