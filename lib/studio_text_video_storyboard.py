@@ -26,7 +26,7 @@ _SCHEMA = {
             "type": "object", "additionalProperties": False,
             "required": ["duration_seconds", "shot_role", "source_quotes", "clarification"],
             "properties": {
-                "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_CLIP_SECONDS},
+                "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_DURATION_SECONDS},
                 "shot_role": {"type": "string", "enum": list(SHOT_ROLES)},
                 "source_quotes": {"type": "array", "minItems": 1, "maxItems": 4,
                                   "items": {"type": "string", "minLength": 1, "maxLength": MAX_REQUEST_CHARS}},
@@ -96,16 +96,17 @@ def _validate(raw: object, original: str, requested: float | None, existing: dic
     requirements = {key: _source(supplied.get(key), key, sources) for key in REQUIREMENTS}
     requirements = {**requirements, **{key: existing[key] for key in REQUIREMENTS if existing.get(key)}}
     scenes_raw = raw["scenes"]
-    count_limit = min(MAX_SCENES, max(1, math.ceil(duration / MAX_CLIP_SECONDS)))
-    if not isinstance(scenes_raw, list) or not 1 <= len(scenes_raw) <= count_limit:
-        raise ValueError("El modelo local no devolvió una estructura de escenas compatible")
+    expected_count = min(MAX_SCENES, max(1, math.ceil(duration / MAX_CLIP_SECONDS)))
+    if not isinstance(scenes_raw, list) or len(scenes_raw) != expected_count:
+        raise ValueError(f"El modelo local debe proponer exactamente {expected_count} escenas para cubrir la duración solicitada")
     scenes, cursor = [], 0.0
     for index, item in enumerate(scenes_raw, 1):
         if not isinstance(item, dict) or set(item) != {"duration_seconds", "shot_role", "source_quotes", "clarification"}:
             raise ValueError(f"Escena {index}: esquema no válido")
         length, role, quotes = item["duration_seconds"], item["shot_role"], item["source_quotes"]
-        if isinstance(length, bool) or not isinstance(length, (int, float)) or not 0.1 <= length <= MAX_CLIP_SECONDS:
-            raise ValueError(f"Escena {index}: el tramo excede el límite técnico interno de Wan")
+        if (isinstance(length, bool) or not isinstance(length, (int, float))
+                or not math.isfinite(length) or not 0.1 <= length <= MAX_DURATION_SECONDS):
+            raise ValueError(f"Escena {index}: duración propuesta no válida")
         if role not in SHOT_ROLES or not isinstance(quotes, list) or not quotes:
             raise ValueError(f"Escena {index}: se requiere función visual y cita literal")
         for quote in quotes:
@@ -121,7 +122,9 @@ def _validate(raw: object, original: str, requested: float | None, existing: dic
                     or type(clarification["required"]) is not bool):
                 raise ValueError(f"Escena {index}: aclaración incompleta")
             question, reason, required = clarification["question"].strip(), clarification["reason"].strip(), clarification["required"]
-        length = float(length)
+        # Durations from local models are often rounded or exceed a clip limit.
+        # Treat them as suggestions and distribute the requested total evenly.
+        length = duration / expected_count
         description = f"{SHOT_ROLES[role]} basada en: " + " · ".join(f"«{quote.strip()}»" for quote in quotes)
         scenes.append({"index": index, "start_seconds": round(cursor, 6), "end_seconds": round(cursor + length, 6),
                        "duration_seconds": length, "description": description, "shot_role": role,
@@ -174,9 +177,12 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
     config = studio.settings()
     model = ready["model"]
     count = min(MAX_SCENES, math.ceil(float(requested_duration) / MAX_CLIP_SECONDS)) if requested_duration else MAX_SCENES
+    scene_count = max(1, count)
     schema = {**_SCHEMA, "properties": {**_SCHEMA["properties"], "scenes": {
-        **_SCHEMA["properties"]["scenes"], "maxItems": max(1, count)}}}
-    duration_note = f"Duración total exacta elegida por el usuario: {requested_duration} segundos."
+        **_SCHEMA["properties"]["scenes"], "minItems": scene_count, "maxItems": scene_count}}}
+    duration_note = (f"Duración total exacta elegida por el usuario: {requested_duration} segundos. "
+                     f"Devuelve exactamente {scene_count} escenas. El editor distribuirá la duración total por igual "
+                     "entre ellas para respetar el límite técnico de cada clip.")
     system = (
         "Eres un planificador editorial de OPENMONTAGE. Responde exclusivamente JSON conforme al esquema. "
         "No agregues personas, lugares, hechos, cifras, citas, acciones, afirmaciones médicas, medicamentos, dosis ni datos ausentes. "

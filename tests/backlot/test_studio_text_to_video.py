@@ -684,6 +684,7 @@ def test_scene_plan_requires_explicit_prompts_and_resolved_questions(text_video)
 def test_storyboard_retries_json_mode_after_ollama_schema_500(text_video, monkeypatch):
     client, _, _ = text_video
     response_data = _storyboard_response()
+    response_data["scenes"][2]["duration_seconds"] = 25
     calls = []
 
     def local_request(base, path, data=None, timeout=4, **kwargs):
@@ -709,6 +710,9 @@ def test_storyboard_retries_json_mode_after_ollama_schema_500(text_video, monkey
     })
     assert result.status_code == 200, result.text
     assert result.json()["method"] == "ollama_local_json_mode_validated"
+    assert len(result.json()["segments"]) == 12
+    assert round(sum(scene["duration_seconds"] for scene in result.json()["segments"]), 6) == 60
+    assert max(scene["duration_seconds"] for scene in result.json()["segments"]) == 5
     assert len(calls) == 2
     assert FakeComfyUIVideo.calls == 0
 
