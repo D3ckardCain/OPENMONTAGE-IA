@@ -109,10 +109,11 @@ def create_editor_router(body):
     @router.post('/text-to-video/storyboard')
     async def propose_text_video_storyboard(request: Request):
         data = await body(request, 32000)
-        if not isinstance(data, dict) or set(data) != {"original_request", "requested_duration_seconds", "requirements"}:
-            raise HTTPException(400, "El storyboard requiere el texto fuente, duración y requisitos")
+        if not isinstance(data, dict) or not {"original_request", "requested_duration_seconds"}.issubset(data):
+            raise HTTPException(400, "El storyboard requiere el encargo y la duración")
         from lib.studio_text_video_storyboard import propose
-        return invoke(propose, data["original_request"], data["requested_duration_seconds"], data["requirements"])
+        return invoke(propose, data["original_request"], data["requested_duration_seconds"],
+                      data.get("requirements", {}))
 
     @router.get('/{pid}/text-to-video/availability')
     def text_to_video_availability(pid: str):
