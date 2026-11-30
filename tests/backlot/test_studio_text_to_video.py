@@ -466,7 +466,10 @@ def test_missing_local_model_blocks_analysis_without_creating_blank_plan(text_vi
         "model": "", "ollama_url": "http://127.0.0.1:11434",
     })
     called = []
-    monkeypatch.setattr(studio, "local_request", lambda *args, **kwargs: called.append(args))
+    def local_request(base, path, data=None, timeout=4, **kwargs):
+        called.append((base, path))
+        return {"models": []}
+    monkeypatch.setattr(studio, "local_request", local_request)
     availability = client.get("/api/studio/editor/text-to-video/storyboard/availability")
     assert availability.status_code == 200
     assert availability.json()["available"] is False
@@ -483,7 +486,10 @@ def test_missing_local_model_blocks_analysis_without_creating_blank_plan(text_vi
     assert saved.status_code == 200
     assert saved.json()["technical_plan"]["segments"] == []
     assert saved.json()["technical_plan"]["status"] == "local_model_required"
-    assert called == []
+    assert called == [
+        ("http://127.0.0.1:11434", "/api/tags"),
+        ("http://127.0.0.1:11434", "/api/tags"),
+    ]
     assert FakeComfyUIVideo.calls == 0
 
 
@@ -509,7 +515,7 @@ def test_storyboard_autodetects_exact_installed_gemma4_tag_without_changing_agen
     assert availability.json()["selection"] == "auto_detected"
 
     response = client.post("/api/studio/editor/text-to-video/storyboard", json={
-        "original_request": "Video educativo sobre atencion hospitalaria.",
+        "original_request": "Video educativo sobre atención hospitalaria.",
         "requested_duration_seconds": 60,
         "requirements": {},
     })
