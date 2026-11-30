@@ -562,13 +562,24 @@ function renderTextVideoScenes(brief){
     host.append(card);
   });
 }
-function fillTextVideoBrief(brief,{foldLegacy=false}={}){
+function fillTextVideoBrief(brief,{migrateLegacy=false}={}){
   const labels={protagonist:'Protagonista',action:'Acción',place:'Lugar',moment:'Momento',appearance:'Apariencia o vestuario',secondary_characters:'Personajes secundarios',sound:'Sonido solicitado'};
-  if(foldLegacy){
-    const original=String(brief.original_request||'').trim(),lines=[original],seen=original.toLocaleLowerCase();
-    for(const [key,label] of Object.entries(labels)){const value=String(brief.requirements?.[key]||'').trim();if(value&&!seen.includes((label+': '+value).toLocaleLowerCase()))lines.push(label+': '+value)}
-    brief.original_request=lines.filter(Boolean).join('\n');
-    brief.requirements={protagonist:'',action:'',place:'',moment:'',appearance:'',secondary_characters:'',sound:''};
+  if(migrateLegacy){
+    const requirements={protagonist:'',action:'',place:'',moment:'',appearance:'',secondary_characters:'',sound:''};
+    for(const key of Object.keys(requirements))if(typeof brief.requirements?.[key]==='string')requirements[key]=brief.requirements[key];
+    const rows=String(brief.original_request||'').split(/\r?\n/),kept=[],migrated=[];
+    for(const row of rows){
+      const match=row.match(/^\s*([^:]{1,80}):\s*(.+?)\s*$/);
+      const key=match&&Object.keys(labels).find(name=>labels[name].toLocaleLowerCase()===match[1].trim().toLocaleLowerCase());
+      if(key&&match[2].trim()){if(!requirements[key])requirements[key]=match[2].trim();migrated.push(key)}else kept.push(row);
+    }
+    if(migrated.length){
+      brief.original_request=kept.join('\n').trim();
+      brief.requirements=requirements;
+      brief.storyboard=null;
+      brief.technical_plan={status:'analysis_required',segments:[],scene_generation_available:false,assembly_available:false};
+      state.textToVideo.storyboardMeta=null;
+    }
   }
   state.textToVideo.brief=brief;state.textToVideo.storyboardMeta=brief.storyboard||null;
   const prompt=$('#text-to-video-prompt');if(prompt)prompt.value=brief.original_request||'';
@@ -579,7 +590,7 @@ function fillTextVideoBrief(brief,{foldLegacy=false}={}){
 async function loadTextVideoBrief(pid){
   const brief=await tryApi(textVideoRoot(pid)+'/brief');
   if(brief.__error){state.textToVideo.brief=null;textVideoStatus('No se pudo recuperar el encargo: '+brief.__error,true);textVideoControls();return false}
-  fillTextVideoBrief(brief,{foldLegacy:true});return true;
+  fillTextVideoBrief(brief,{migrateLegacy:true});return true;
 }
 async function loadTextVideoStoryboardAvailability(){
   const result=await tryApi('/api/studio/editor/text-to-video/storyboard/availability'),t=state.textToVideo;
@@ -624,7 +635,12 @@ async function analyzeTextVideoStoryboard(){
     textVideoStatus('Storyboard local listo para revisar. Guardar conserva el encargo; generar es una acción separada.');
   }catch(error){
     t.storyboardMeta=null;
-    if(status)status.textContent='Storyboard bloqueado · '+error.message+'. El texto original se conserva; no se generó un plan vacío.';
+    if(t.brief){
+      t.brief.storyboard=null;
+      t.brief.technical_plan={status:'analysis_failed',segments:[],scene_generation_available:false,assembly_available:false};
+      renderTextVideoScenes(t.brief);
+    }
+    if(status)status.textContent='Storyboard bloqueado · '+error.message+'. Se conserva el texto original y no se usará un plan anterior.';
   }finally{t.storyboardAnalyzing=false;textVideoControls()}
 }
 function textVideoBriefPayloadEqual(a,b){

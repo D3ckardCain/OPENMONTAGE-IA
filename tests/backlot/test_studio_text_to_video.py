@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import time
+import urllib.error
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -677,6 +679,46 @@ def test_scene_plan_requires_explicit_prompts_and_resolved_questions(text_video)
     assert blocked.status_code == 400
     assert "responde la pregunta pendiente" in blocked.json()["detail"]
     assert FakeComfyUIVideo.calls == 0
+
+
+def test_storyboard_retries_json_mode_after_ollama_schema_500(text_video, monkeypatch):
+    client, _, _ = text_video
+    response_data = _storyboard_response()
+    calls = []
+
+    def local_request(base, path, data=None, timeout=4, **kwargs):
+        if path == "/api/tags":
+            return {"models": [{"name": "qwen-local:latest"}]}
+        calls.append(data)
+        if isinstance(data["format"], dict):
+            raise urllib.error.HTTPError(
+                base + path, 500, "Internal Server Error", None,
+                BytesIO(b'{"error":"schema mode is unsupported by this runner"}'),
+            )
+        assert data["format"] == "json"
+        assert data["options"]["num_ctx"] == 4096
+        return {"message": {"content": json.dumps(response_data, ensure_ascii=False)}}
+
+    monkeypatch.setattr(studio, "settings", lambda: {
+        "model": "qwen-local:latest", "ollama_url": "http://127.0.0.1:11434",
+    })
+    monkeypatch.setattr(studio, "local_request", local_request)
+    result = client.post("/api/studio/editor/text-to-video/storyboard", json={
+        "original_request": "Video de 60 segundos sobre atención hospitalaria.",
+        "requested_duration_seconds": 60, "requirements": {},
+    })
+    assert result.status_code == 200, result.text
+    assert result.json()["method"] == "ollama_local_json_mode_validated"
+    assert len(calls) == 2
+    assert FakeComfyUIVideo.calls == 0
+
+
+def test_legacy_prompt_fields_migrate_out_of_visible_prompt():
+    script = Path(__file__).parents[2] / "backlot" / "ui" / "studio.js"
+    source = script.read_text(encoding="utf-8")
+    assert "migrateLegacy:true" in source
+    assert "brief.technical_plan={status:'analysis_required',segments:[]" in source
+    assert "t.brief.technical_plan={status:'analysis_failed',segments:[]" in source
 
 def test_studio_ui_keeps_project_scoped_text_to_video_contract():
     script = Path(__file__).parents[2] / "backlot" / "ui" / "studio.js"

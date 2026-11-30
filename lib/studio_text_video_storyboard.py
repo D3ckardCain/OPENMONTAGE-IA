@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import urllib.error
 from typing import Any
 
 from lib import production_studio as studio
@@ -79,7 +80,7 @@ def _source(value: object, name: str, sources: list[str]) -> str:
     return value
 
 
-def _validate(raw: object, original: str, requested: float | None, existing: dict, model: str) -> dict:
+def _validate(raw: object, original: str, requested: float | None, existing: dict, model: str, method: str = "ollama_local_json_schema") -> dict:
     if not isinstance(raw, dict) or set(raw) != {"duration_seconds", "requirements", "scenes"}:
         raise ValueError("La respuesta local no coincide con el esquema de storyboard")
     duration = raw["duration_seconds"]
@@ -132,11 +133,24 @@ def _validate(raw: object, original: str, requested: float | None, existing: dic
         raise ValueError("Las escenas no cubren la duración total solicitada")
     return {"target_duration_seconds": duration, "maximum_clip_seconds": MAX_CLIP_SECONDS,
             "requirements": requirements, "segments": scenes,
-            "method": "ollama_local_json_schema", "model": model,
+            "method": method, "model": model,
             "source_prompt_sha256": hashlib.sha256(original.encode("utf-8")).hexdigest(),
             "generated_at": studio.now(), "status": "ready_for_review", "editable": True,
             "source_prompt_preserved": True,
             "notice": "Propuesta editable del modelo local, anclada a citas verificables. No se inició Wan ni se renderizó."}
+
+
+def _http_error_detail(error: urllib.error.HTTPError) -> str:
+    try:
+        body = error.read(4096).decode("utf-8", errors="replace")
+        payload = json.loads(body)
+        if isinstance(payload, dict):
+            detail = payload.get("error") or payload.get("detail")
+            if isinstance(detail, str) and detail.strip():
+                return detail.strip()[:500]
+    except Exception:
+        pass
+    return str(error)
 
 
 def propose(original: str, requested_duration: object, requirements: object) -> dict:
@@ -175,12 +189,37 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
     )
     request_data = {"original_request": original, "requested_duration_seconds": requested_duration,
                     "user_requirements": existing, "maximum_seconds_per_scene": MAX_CLIP_SECONDS}
-    response = studio.local_request(config["ollama_url"], "/api/chat", {
-        "model": model, "stream": False, "keep_alive": 0, "format": schema,
-        "options": {"num_ctx": 8192, "num_predict": 4096, "temperature": 0},
-        "messages": [{"role": "system", "content": system},
-                     {"role": "user", "content": json.dumps(request_data, ensure_ascii=False)}],
-    }, timeout=240)
+    messages = [{"role": "system", "content": system},
+                {"role": "user", "content": json.dumps(request_data, ensure_ascii=False)}]
+    options = {"num_ctx": 4096, "num_predict": 2048, "temperature": 0}
+    method = "ollama_local_json_schema"
+    try:
+        response = studio.local_request(config["ollama_url"], "/api/chat", {
+            "model": model, "stream": False, "keep_alive": 0, "format": schema,
+            "options": options, "messages": messages,
+        }, timeout=240)
+    except urllib.error.HTTPError as error:
+        detail = _http_error_detail(error)
+        if error.code not in (400, 422, 500):
+            raise RuntimeError(f"Ollama rechazó el análisis (HTTP {error.code}): {detail}") from error
+        fallback_messages = [
+            {"role": "system", "content": system + "\n\nDevuelve un único objeto JSON que cumpla exactamente este esquema: "
+             + json.dumps(schema, ensure_ascii=False)},
+            messages[1],
+        ]
+        try:
+            response = studio.local_request(config["ollama_url"], "/api/chat", {
+                "model": model, "stream": False, "keep_alive": 0, "format": "json",
+                "options": options, "messages": fallback_messages,
+            }, timeout=240)
+            method = "ollama_local_json_mode_validated"
+        except Exception as fallback_error:
+            fallback_detail = (_http_error_detail(fallback_error) if isinstance(fallback_error, urllib.error.HTTPError)
+                               else str(fallback_error))
+            raise RuntimeError(
+                f"Ollama no pudo analizar el encargo en modo de esquema ({detail}) ni en modo JSON ({fallback_detail}). "
+                "Comprueba que Ollama haya cargado el modelo y que tenga memoria disponible."
+            ) from fallback_error
     content = response.get("message", {}).get("content") if isinstance(response, dict) else None
     if not isinstance(content, str):
         raise ValueError("Ollama local no devolvió contenido para el storyboard")
@@ -188,4 +227,4 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
         decoded = json.loads(content)
     except json.JSONDecodeError as exc:
         raise ValueError("La respuesta de Ollama no es JSON válido") from exc
-    return _validate(decoded, original, requested_duration, existing, model)
+    return _validate(decoded, original, requested_duration, existing, model, method)
