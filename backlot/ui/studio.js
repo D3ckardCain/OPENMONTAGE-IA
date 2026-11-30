@@ -553,7 +553,7 @@ function renderTextVideoScenes(brief,{open=false}={}){
     const card=document.createElement('article');card.className='text-video-scene';card.dataset.sceneIndex=String(index);card.dataset.sceneDescription=String(scene.description||'');
     const head=document.createElement('header'),title=document.createElement('strong'),status=document.createElement('span');
     title.textContent='Escena '+(index+1)+(scene.shot_role?' · '+roles[scene.shot_role]:'')+' · '+Number(scene.duration_seconds||0).toFixed(3)+' s';
-    status.className='text-video-scene-status';status.textContent=scene.status==='requires_clarification'?'Aclaración pendiente':'Propuesta del análisis local';head.append(title,status);card.append(head);
+    status.className='text-video-scene-status';status.textContent='Propuesta del análisis local';head.append(title,status);card.append(head);
     const description=document.createElement('p');description.className='text-video-scene-description';description.textContent=scene.description||'El análisis no propuso una descripción para esta escena.';card.append(description);
     const duration=document.createElement('input');duration.type='hidden';duration.dataset.sceneField='duration_seconds';duration.value=String(scene.duration_seconds||'');card.append(duration);
     if(scene.source_quotes?.length){const source=document.createElement('small');source.className='text-video-scene-source';source.textContent='Basada en el encargo: '+scene.source_quotes.map(value=>'«'+value+'»').join(' · ');card.append(source)}
