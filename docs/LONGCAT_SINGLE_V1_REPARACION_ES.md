@@ -30,7 +30,7 @@ Destino temporal separado en C: (no sobrescribe los archivos existentes):
 | `diffusion_pytorch_model-00005-of-00006.safetensors` | 10665318256 | https://huggingface.co/meituan-longcat/LongCat-Video-Avatar/resolve/e25e0323d9956e1b03f033828314e7a9214d8fcb/avatar_single/diffusion_pytorch_model-00005-of-00006.safetensors |
 | `diffusion_pytorch_model-00006-of-00006.safetensors` | 10048417104 | https://huggingface.co/meituan-longcat/LongCat-Video-Avatar/resolve/e25e0323d9956e1b03f033828314e7a9214d8fcb/avatar_single/diffusion_pytorch_model-00006-of-00006.safetensors |
 
-Total: **63,486,814,160 bytes (63.49 GB)**. C: debe tener al menos esa cantidad libre más espacio temporal del gestor de descargas.
+Total: **63,486,814,160 bytes (63.49 GB)**. Confirmado por el usuario: los seis archivos están en cola para descargarse directamente en el destino F: indicado. No se consultó el estado de la cola ni el espacio libre del volumen.
 
 ## Integración después de descargar
 
