@@ -639,7 +639,7 @@ function textVideoBriefPayloadEqual(a,b){
 async function persistTextVideoBrief(pid,payload){
   return await req(textVideoRoot(pid)+'/brief',{method:'PUT',body:payload});
 }
-async async function saveTextVideoBrief(){
+async function saveTextVideoBrief(){
   const pid=state.pid;if(!pid||!state.edit)return textVideoStatus('Abre un proyecto antes de guardar el encargo.',true);
   state.textToVideo.savingBrief=true;textVideoControls();
   try{
