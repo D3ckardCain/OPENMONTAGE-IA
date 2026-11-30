@@ -329,12 +329,10 @@ def _storyboard_response(*, clarification=None, quote="atención hospitalaria"):
     role_cycle = ["context", "detail", "action", "reaction", "transition", "closing"]
     return {
         "duration_seconds": 60,
-        "requirements": {key: None for key in storyboard.REQUIREMENTS},
         "scenes": [{
             "duration_seconds": 5,
             "shot_role": role_cycle[index % len(role_cycle)],
             "source_quotes": [quote],
-            "clarification": clarification if index == 0 else None,
         } for index in range(12)],
     }
 
@@ -451,7 +449,7 @@ def test_local_storyboard_can_feed_internal_serial_batch_and_assembly(text_video
     assert sum(item["duration_seconds"] for item in assembled[0][1]) == 60
     assert FakeComfyUIVideo.calls == 0
 
-def test_local_storyboard_exposes_only_concrete_advanced_clarification(text_video, monkeypatch):
+def test_local_storyboard_ignores_legacy_clarifications_and_never_blocks(text_video, monkeypatch):
     client, pid, _ = text_video
     original = "Video de 60 segundos sobre una atención hospitalaria."
     clarification = {"question": "¿Qué aspecto de la atención debe destacarse?",
@@ -463,17 +461,17 @@ def test_local_storyboard_exposes_only_concrete_advanced_clarification(text_vide
     })
     assert response.status_code == 200, response.text
     plan = response.json()
-    assert plan["segments"][0]["question"] == clarification["question"]
-    assert plan["segments"][0]["question_reason"] == clarification["reason"]
-    assert plan["segments"][0]["question_required"] is True
+    assert plan["segments"][0]["question"] == ""
+    assert plan["segments"][0]["question_reason"] == ""
+    assert plan["segments"][0]["question_required"] is False
     saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
         "original_request": original, "requested_duration_seconds": 60,
         "storyboard": {key: plan[key] for key in ("method", "model", "source_prompt_sha256", "generated_at", "status")},
         "scenes": _editable_scenes(plan),
     })
     assert saved.status_code == 200
-    assert saved.json()["technical_plan"]["status"] == "requires_clarification"
-    assert saved.json()["technical_plan"]["scene_generation_available"] is False
+    assert saved.json()["technical_plan"]["status"] == "ready_for_generation"
+    assert saved.json()["technical_plan"]["scene_generation_available"] is True
     assert FakeComfyUIVideo.calls == 0
 
 
