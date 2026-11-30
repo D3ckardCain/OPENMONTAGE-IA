@@ -49,13 +49,46 @@ COMFY_INFERENCE_NODES = {
 NATIVE_REQUIRED_MODULES = ("torch", "diffusers", "transformers", "longcat_video", "audio_separator")
 
 
+def _is_longcat_base_model(path: Path) -> bool:
+    """Recognize a LongCat-Video Diffusers directory using metadata only."""
+    return all(
+        (path / relative).is_file()
+        for relative in (
+            "model_index.json",
+            "dit/config.json",
+            "dit/diffusion_pytorch_model.safetensors.index.json",
+        )
+    )
+
+
+def _resolve_longcat_base_model(model_root: Path, selected_model: Path) -> tuple[Path, bool]:
+    """Find the base model beside Avatar or at an explicit configured path."""
+    candidates: list[Path] = []
+    configured = os.environ.get("OPENMONTAGE_LONGCAT_BASE_MODEL")
+    if configured:
+        candidates.append(Path(configured))
+    candidates.extend(
+        (
+            model_root.parent / "meituan-longcat--LongCat-Video",
+            model_root.parent / "LongCat-Video",
+            selected_model.parent / "LongCat-Video",
+        )
+    )
+    unique = list(dict.fromkeys(path.expanduser() for path in candidates))
+    for candidate in unique:
+        if _is_longcat_base_model(candidate):
+            return candidate, True
+    if unique:
+        return unique[0], False
+    return model_root.parent / "LongCat-Video", False
+
+
 def longcat_native_report(*, model_root: Path, platform_name: str, modules: dict[str, bool],
                           source_dir: str | None, model_dir: str | None) -> dict[str, Any]:
     """Report prerequisites of the existing native adapter without loading it."""
     source_ready = bool(source_dir and Path(source_dir).is_dir())
     selected_model = Path(model_dir) if model_dir else model_root / "avatar_single"
-    base_model = selected_model.parent / "LongCat-Video"
-    base_model_ready = base_model.is_dir()
+    base_model, base_model_ready = _resolve_longcat_base_model(model_root, selected_model)
     reasons: list[str] = []
     if platform_name == "win32":
         reasons.append("El worker original LongCat exige Linux/WSL con CUDA/NCCL; el adaptador actual rechaza Windows nativo")
