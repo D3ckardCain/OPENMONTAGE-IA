@@ -33,8 +33,46 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_REVISION = "0a89dec45a0192b824e3cf4daf96c239440c5ed8"
 SOURCE_DIR = REPO_ROOT / ".runtime" / "musetalk" / "sources" / SOURCE_REVISION[:12]
 RUNTIME_PYTHON = REPO_ROOT / ".runtime" / "musetalk" / "venv" / "Scripts" / "python.exe"
+CUDA_RUNTIME_ROOT = REPO_ROOT / ".runtime" / "musetalk-cuda-rtx4060"
+CUDA_RUNTIME_PYTHON = CUDA_RUNTIME_ROOT / "venv" / "Scripts" / "python.exe"
+CUDA_RUNTIME_STATE = CUDA_RUNTIME_ROOT / "setup-state.json"
+CUDA_RUNTIME_REPORT = CUDA_RUNTIME_ROOT / "cuda-compatibility-report.json"
 DEFAULT_MODELS = Path(r"D:\OPENMONTAJE-IA\DESCARGAS_MODELOS\TMElyralab--MuseTalk")
 MINIMUM_VRAM_MB = 4096  # upstream README reports a Windows test at 4 GB in fp16
+
+
+def _verified_cuda_runtime_python() -> Path | None:
+    """Use the isolated 4060 runtime only after its installer GPU/MMCV smoke passed."""
+    if os.name != "nt" or not CUDA_RUNTIME_PYTHON.is_file():
+        return None
+    try:
+        state = json.loads(CUDA_RUNTIME_STATE.read_text(encoding="utf-8-sig"))
+        report = json.loads(CUDA_RUNTIME_REPORT.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, TypeError):
+        return None
+    if (
+        state.get("runtime") != "musetalk-cuda-rtx4060"
+        or state.get("status") != "ready"
+        or state.get("stage") != "cuda-smoke-passed"
+        or state.get("source_revision") != SOURCE_REVISION
+        or report.get("runtime") != "musetalk-cuda-rtx4060"
+        or report.get("source_revision") != SOURCE_REVISION
+        or report.get("torch") != "2.0.1+cu118"
+        or report.get("torch_cuda_runtime") != "11.8"
+        or report.get("cuda_available") is not True
+        or report.get("mmcv") != "2.0.1"
+        or report.get("mmcv_cuda_nms_smoke") is not True
+        or report.get("mmlab_api_imported") is not True
+        or report.get("musetalk_classes_imported") is not True
+        or report.get("model_files_exist") is not True
+        or report.get("model_inference_performed") is not False
+        or "RTX 4060" not in str(report.get("gpu", ""))
+    ):
+        return None
+    live_gpu = _gpu_memory()
+    if not live_gpu.get("available") or "RTX 4060" not in str(live_gpu.get("name", "")):
+        return None
+    return CUDA_RUNTIME_PYTHON
 
 REQUIRED_MODEL_FILES = (
     "musetalkV15/unet.pth",
@@ -214,7 +252,7 @@ class MuseTalkLipSync(BaseTool):
     determinism = Determinism.STOCHASTIC
     runtime = ToolRuntime.LOCAL_GPU
     dependencies = []  # examined in the isolated MuseTalk environment
-    install_instructions = "Usa el runtime preparado en .runtime/musetalk; no instala ni descarga nada automáticamente."
+    install_instructions = "Usa .runtime/musetalk-cuda-rtx4060 solo con smoke test verificado y RTX 4060 presente; si no, conserva el runtime aislado CPU. No descarga ni instala automáticamente."
     capabilities = ["lip_sync", "video_audio_postprocess", "audio_video_alignment"]
     agent_skills = ["ffmpeg"]
     supports = {
@@ -243,7 +281,8 @@ class MuseTalkLipSync(BaseTool):
     def _locations(self) -> tuple[Path, Path, Path]:
         model_dir = Path(os.environ.get("OPENMONTAGE_MUSETALK_MODELS", str(DEFAULT_MODELS)))
         source_dir = Path(os.environ.get("OPENMONTAGE_MUSETALK_SOURCE", str(SOURCE_DIR)))
-        python = Path(os.environ.get("OPENMONTAGE_MUSETALK_PYTHON", str(RUNTIME_PYTHON)))
+        default_python = _verified_cuda_runtime_python() or RUNTIME_PYTHON
+        python = Path(os.environ.get("OPENMONTAGE_MUSETALK_PYTHON", str(default_python)))
         return source_dir, python, model_dir
 
     def diagnose(self) -> dict[str, Any]:
