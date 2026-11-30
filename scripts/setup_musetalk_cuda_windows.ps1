@@ -254,7 +254,7 @@ report = {
 Path(sys.argv[3]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
 '@
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
     [System.IO.File]::WriteAllText($verifyPath, $verify, $utf8NoBom)
     & $VenvPython $verifyPath $SourceRoot $chosenModels $ReportPath
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $ReportPath -PathType Leaf)) {
