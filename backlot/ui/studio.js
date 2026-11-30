@@ -547,8 +547,8 @@ function textVideoBriefValues(){
 function renderTextVideoScenes(brief){
   const host=$('#text-video-scenes'),details=$('#text-video-scenes-details'),summary=$('#text-video-scenes-summary');if(!host)return;host.replaceChildren();
   const segments=brief?.technical_plan?.segments||[],questions=segments.filter(scene=>String(scene.question||'').trim());
-  if(details){details.hidden=!questions.length;details.open=questions.some(scene=>scene.question_required===true)}
-  if(summary)summary.textContent=questions.some(scene=>scene.question_required===true)?'Aclaraciones necesarias ('+questions.length+')':'Aclaraciones opcionales ('+questions.length+')';
+  if(details){details.hidden=!segments.length;details.open=segments.length>0}
+  if(summary)summary.textContent='Revisar propuesta ('+segments.length+' escenas)'+(questions.length?' · '+questions.length+' aclaraciones':'');
   const roles={context:'Contexto',detail:'Detalle',action:'Acción',reaction:'Reacción',transition:'Transición',closing:'Cierre'};
   segments.forEach((scene,index)=>{
     const card=document.createElement('article');card.className='text-video-scene';card.dataset.sceneIndex=String(index);card.dataset.sceneDescription=String(scene.description||'');card.dataset.questionRequired=String(scene.question_required===true||(!!scene.question&&scene.question_required!==false));
@@ -615,6 +615,7 @@ async function analyzeTextVideoStoryboard(){
   const requestedDuration=Number.isFinite(brief.requested_duration_seconds)&&brief.requested_duration_seconds>0?brief.requested_duration_seconds:textVideoExplicitDuration(brief.original_request);
   if(!requestedDuration){const status=$('#text-video-storyboard-status');if(status)status.textContent='Indica la duración total en el encargo o selecciónala antes de analizar.';return}
   const sourceVersion=t.storyboardSourceVersion||0,sourcePrompt=brief.original_request;
+  const approval=$('#text-video-plan-approved');if(approval)approval.checked=false;
   t.storyboardAnalyzing=true;textVideoControls();
   const status=$('#text-video-storyboard-status');if(status)status.textContent='Analizando el encargo actual con el modelo local...';
   try{
@@ -631,8 +632,8 @@ async function analyzeTextVideoStoryboard(){
         duration_matches:true,scene_generation_available:false,assembly_available:false}};
     const durationInput=$('#text-video-duration');if(durationInput)durationInput.value=String(result.target_duration_seconds);
     fillTextVideoBrief(next);
-    if(status)status.textContent='Propuesta de '+result.model+' lista para revisar; comprueba las citas y aclaraciones. No se inició Wan.';
-    textVideoStatus('Storyboard local listo para revisar. Guardar conserva el encargo; generar es una acción separada.');
+    if(status)status.textContent='Propuesta de '+result.model+' lista. Revisa las escenas, guarda el plan y apruébalo para habilitar la generación. No se inició Wan.';
+    textVideoStatus('Storyboard local listo para revisar. Guardar conserva el encargo; aprobar y generar son pasos separados.');
   }catch(error){
     t.storyboardMeta=null;
     if(t.brief){
@@ -736,6 +737,9 @@ function textVideoControls(){
   const sceneCards=[...($('#text-video-scenes')?.querySelectorAll('.text-video-scene')||[])];
   const sceneData=sceneCards.map((card,index)=>{const value=key=>card.querySelector('[data-scene-field="'+key+'"]')?.value.trim()||'',source=t.brief?.technical_plan?.segments?.[index]||{};return {duration:Number(value('duration_seconds')),description:String(card.dataset.sceneDescription||value('description')),question:String(source.question||''),answer:value('answer'),question_required:source.question_required!==undefined?source.question_required:card.dataset.questionRequired==='true'}});
   const scenesReady=sceneData.length>=2&&sceneData.length<=200&&sceneData.every(row=>row.description&&Number.isFinite(row.duration)&&row.duration>0&&row.duration<=5.0625&&(!row.question||!row.question_required||row.answer))&&Math.abs(sceneData.reduce((sum,row)=>sum+row.duration,0)-requested)<=0.01;
+  const plan=t.brief?.technical_plan||{},planSaved=plan.status==='ready_for_scene_batch'&&plan.scene_generation_available===true&&plan.assembly_available===true;
+  const reviewLabel=$('#text-video-plan-review-label'),reviewHelp=$('#text-video-plan-review-help'),review=$('#text-video-plan-approved');
+  const planApproved=review?.checked===true;
   if(mode){mode.disabled=!projectReady;mode.classList.toggle('unavailable',!usable);$('#text-to-video-mode-status').textContent=usable?'Wan 2.2 local · disponible':projectReady?'Guardar encargo · generación no disponible':'Selecciona un proyecto';}
   if(prompt)prompt.disabled=!projectReady||t.busy||!!t.pendingId||!!t.sceneBatchId||t.savingBrief;
   for(const input of ($('#text-video-scenes')?.querySelectorAll('input,textarea')||[]))input.disabled=!projectReady||t.busy||!!t.pendingId||!!t.sceneBatchId||t.savingBrief;
@@ -747,9 +751,12 @@ function textVideoControls(){
   if(shortLabel)shortLabel.hidden=!needsLong;if(silentLabel)silentLabel.hidden=!needsSilent;if(consents)consents.hidden=!needsLong&&!needsSilent;
   const dictate=$('#text-video-dictate');if(dictate)dictate.disabled=!t.dictationAvailable||t.dictationBusy;
   if(save)save.disabled=!projectReady||t.savingBrief||t.busy||!!t.pendingId||!!t.sceneBatchId;
+  if(reviewLabel)reviewLabel.hidden=!needsLong||allowShort||!sceneData.length;
+  if(reviewHelp)reviewHelp.textContent=planSaved?'La aprobación se reinicia si cambias el encargo o una aclaración.':'Guarda primero el plan completo; todavía no se iniciará ninguna generación.';
+  if(review)review.disabled=!projectReady||!planSaved||!scenesReady||t.busy||!!t.pendingId||!!t.sceneBatchId||t.savingBrief;
   const storyboardButton=$('#text-video-storyboard-generate');if(storyboardButton)storyboardButton.disabled=!projectReady||t.storyboardAnalyzing||t.storyboardAvailability?.available!==true||!promptValue;
   if(submit){
-    submit.disabled=!usable||t.busy||!!t.pendingId||!!t.sceneBatchId||!promptValue||(needsLong?!allowShort&&!scenesReady:false)||(needsSilent&&!acceptSilent);
+    submit.disabled=!usable||t.busy||!!t.pendingId||!!t.sceneBatchId||!promptValue||(needsLong?!allowShort&&(!scenesReady||!planSaved||!planApproved):false)||(needsSilent&&!acceptSilent);
     submit.textContent=needsLong&&!allowShort?'Generar escenas y ensamblar':needsLong?'Generar un clip corto':'Generar en este proyecto';
   }
   if(check)check.disabled=!projectReady||t.busy||(!t.pendingId&&!t.sceneBatchId);
@@ -761,12 +768,14 @@ function textVideoControls(){
     const plan=t.brief.technical_plan,segments=plan.segments||[];
     if(!Number.isFinite(requested)||requested<=0){const detected=textVideoExplicitDuration(promptValue);note.textContent=detected?'Duración indicada en el encargo: '+detected+' s.':'Indica la duración total en el encargo o en el selector.';}
     else if(!segments.length)note.textContent='El encargo se puede guardar sin aceptar una duración menor.';
-    else if(needsLong)note.textContent=scenesReady?segments.length+' escenas propuestas · duración total '+requested+' s · listas para generar en serie y ensamblar.':segments.length+' escenas propuestas para '+requested+' s. Analiza el encargo y responde solo las aclaraciones necesarias; no tienes que redactar cada escena.';
+    else if(needsLong)note.textContent=scenesReady?(planSaved?'Plan guardado · '+segments.length+' escenas para '+requested+' s. Revísalas y apruébalas antes de generar.':'Propuesta de '+segments.length+' escenas para '+requested+' s. Guarda el plan y apruébalo tras revisarlo; aún no se generará nada.') :segments.length+' escenas propuestas para '+requested+' s. Analiza el encargo y responde solo las aclaraciones necesarias; no tienes que redactar cada escena.';
     else note.textContent='El perfil Wan genera clips cortos; el storyboard distribuye la duración total en escenas.';
   }
   
   if(submit&&!usable)submit.title='Se requiere un proyecto editable y preflight Wan local.';
-  else if(submit&&needsLong&&!allowShort&&!scenesReady)submit.title='Propón o completa un storyboard local y guárdalo antes de generar el montaje largo.';
+  else if(submit&&needsLong&&!allowShort&&!scenesReady)submit.title='Completa las escenas y responde las aclaraciones obligatorias.';
+  else if(submit&&needsLong&&!allowShort&&!planSaved)submit.title='Guarda el plan de escenas antes de generar.';
+  else if(submit&&needsLong&&!allowShort&&!planApproved)submit.title='Revisa las escenas y marca la aprobación explícita antes de generar.';
   else if(submit&&needsLong&&allowShort)submit.title='Esta casilla autoriza solo un clip corto, no el montaje de escenas.';
   else if(submit&&needsSilent&&!acceptSilent)submit.title='Wan no genera audio; confirma la salida muda por separado.';
   else if(submit)submit.title='';
@@ -968,6 +977,13 @@ async function submitTextVideo(event){
   const long=Number(brief.requested_duration_seconds)>5.0625;
   if((brief.requirements.sound.trim()||textVideoRequestsSound(brief.original_request))&&!brief.acknowledgements.accept_silent_output){textVideoStatus('Wan entrega vídeo mudo. Confirma esta salida solo porque el prompt solicita audio.',true);return}
   if(long&&!brief.acknowledgements.allow_single_short_clip){
+    const plan=t.brief?.technical_plan||{};
+    if(plan.status!=='ready_for_scene_batch'||plan.scene_generation_available!==true||plan.assembly_available!==true){
+      textVideoStatus('Guarda primero un plan completo de escenas; todavía no se inició generación.',true);return
+    }
+    if(!$('#text-video-plan-approved')?.checked){
+      textVideoStatus('Revisa las escenas y marca la aprobación explícita antes de generar.',true);return
+    }
     const scenes=brief.scenes||[];
     if(scenes.length<2||scenes.length>200||scenes.some(row=>!row.description.trim()||(row.question.trim()&&row.question_required&&!row.answer.trim()))||
       scenes.some(row=>!Number.isFinite(row.duration_seconds)||row.duration_seconds<=0||row.duration_seconds>5.0625)||
@@ -1005,7 +1021,8 @@ $('#text-to-video-form')?.addEventListener('submit',submitTextVideo);
 $('#text-video-brief-save')?.addEventListener('click',saveTextVideoBrief);
 $('#text-video-storyboard-generate')?.addEventListener('click',analyzeTextVideoStoryboard);
 $('#text-video-dictate')?.addEventListener('click',dictateTextVideoPrompt);
-$('#text-video-scenes')?.addEventListener('input',textVideoControls);
+$('#text-video-scenes')?.addEventListener('input',()=>{const approval=$('#text-video-plan-approved');if(approval)approval.checked=false;textVideoControls()});
+$('#text-video-plan-approved')?.addEventListener('change',textVideoControls);
 $('#text-video-batch-assemble')?.addEventListener('click',assembleTextVideoSceneBatch);
 $('#text-to-video-prompt')?.addEventListener('input',()=>{
   const t=state.textToVideo,value=$('#text-to-video-prompt').value;t.storyboardSourceVersion=(t.storyboardSourceVersion||0)+1;
@@ -1015,6 +1032,7 @@ $('#text-to-video-prompt')?.addEventListener('input',()=>{
   }
   t.storyboardMeta=null;if(t.brief){t.brief.storyboard=null;t.brief.technical_plan={...t.brief.technical_plan,status:'local_model_required',segments:[],scene_generation_available:false,assembly_available:false};}
   $('#text-video-allow-short').checked=false;$('#text-video-accept-silent').checked=false;
+  const planApproval=$('#text-video-plan-approved');if(planApproval)planApproval.checked=false;
   renderTextVideoScenes(t.brief||{});
   syncUniversalPlanPrompt(value);
   const status=$('#text-video-storyboard-status');if(status)status.textContent='El prompt cambió; analiza de nuevo para proponer escenas.';
