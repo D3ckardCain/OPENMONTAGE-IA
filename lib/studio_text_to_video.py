@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import threading
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from lib import production_studio as studio, studio_editor as editor
@@ -46,13 +48,83 @@ def _paths(pid: str, request_id: str):
 def _public(record: dict) -> dict:
     result = {key: record.get(key) for key in (
         "request_id", "project_id", "state", "profile", "prompt_chars",
-        "created_at", "updated_at", "completed_at", "error", "prompt_id",
+        "stage", "created_at", "started_at", "updated_at", "completed_at", "error", "prompt_id",
+        "queue_position",
     )}
+    if not result.get("stage"):
+        result["stage"] = {
+            "queued": "queued", "running": "generating", "completed": "completed",
+            "failed": "error", "invalid": "error", "uncertain": "uncertain",
+            "interrupted": "uncertain",
+        }.get(record.get("state"), "preparing")
+    try:
+        started = datetime.fromisoformat(str(record.get("started_at") or record.get("created_at")).replace("Z", "+00:00"))
+        ended_value = record.get("completed_at")
+        ended = datetime.fromisoformat(str(ended_value).replace("Z", "+00:00")) if ended_value else datetime.now(timezone.utc)
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        if ended.tzinfo is None:
+            ended = ended.replace(tzinfo=timezone.utc)
+        result["elapsed_seconds"] = max(0, int((ended - started).total_seconds()))
+    except (TypeError, ValueError, OverflowError):
+        pass
+    progress = record.get("progress")
+    if isinstance(progress, dict):
+        value, maximum = progress.get("value"), progress.get("max")
+        if (isinstance(value, (int, float)) and not isinstance(value, bool) and
+                isinstance(maximum, (int, float)) and not isinstance(maximum, bool) and
+                math.isfinite(value) and math.isfinite(maximum) and maximum > 0 and
+                0 <= value <= maximum):
+            result["progress"] = {"value": value, "max": maximum,
+                                  "percent": round(value * 100 / maximum, 1)}
     if record.get("state") == "completed":
         result["video_url"] = f"/api/studio/editor/{record['project_id']}/text-to-video/requests/{record['request_id']}/video"
         result["bytes"] = record.get("bytes")
         result["model"] = record.get("model")
     return result
+
+
+def _record_comfy_event(pid: str, request_id: str, record_path: Path, data: dict) -> None:
+    """Persist authoritative ComfyUI queue, execution and sampling events."""
+    if not isinstance(data, dict):
+        return
+    event = data.get("event")
+    value, maximum = data.get("value"), data.get("max")
+    valid_progress = (
+        isinstance(value, (int, float)) and not isinstance(value, bool) and
+        isinstance(maximum, (int, float)) and not isinstance(maximum, bool) and
+        math.isfinite(value) and math.isfinite(maximum) and maximum > 0 and
+        0 <= value <= maximum
+    )
+    if event not in {"queued", "executing", "execution_complete"} and not valid_progress:
+        return
+    key = (pid, request_id)
+    with studio.LOCK:
+        if key not in ACTIVE or not record_path.is_file():
+            return
+        try:
+            record = _read_record(studio.project_path(pid), record_path)
+        except (OSError, ValueError):
+            return
+        if record.get("state") not in {"queued", "running"}:
+            return
+        if event == "queued":
+            record.update(state="queued", stage="queued")
+            position = data.get("position")
+            if isinstance(position, int) and not isinstance(position, bool) and position >= 0:
+                record["queue_position"] = position
+        elif event == "execution_complete":
+            record.update(state="running", stage="saving")
+        elif event == "executing" or valid_progress:
+            record.update(state="running", stage="generating")
+            record.pop("queue_position", None)
+        prompt_id = data.get("prompt_id")
+        if isinstance(prompt_id, str) and prompt_id:
+            record["prompt_id"] = prompt_id
+        if valid_progress:
+            record["progress"] = {"value": value, "max": maximum}
+        record["updated_at"] = studio.now()
+        studio.save_json(record_path, record)
 
 
 def _read_record(project: Path, record_path: Path) -> dict:
@@ -204,8 +276,10 @@ def _run(pid: str, request_id: str, prompt: str, tool, record_path: Path, output
     try:
         with studio.LOCK:
             record = _read_record(studio.project_path(pid), record_path)
-            record.update(state="running", updated_at=studio.now())
+            started_at = record.get("started_at") or studio.now()
+            record.update(state="queued", stage="queued", started_at=started_at, updated_at=studio.now())
             studio.save_json(record_path, record)
+        tool._status_callback = lambda data: _record_comfy_event(pid, request_id, record_path, data)
         result = tool.execute({
             "operation": "text_to_video",
             "model_family": "wan2.2",
@@ -220,17 +294,22 @@ def _run(pid: str, request_id: str, prompt: str, tool, record_path: Path, output
             error = str(getattr(result, "error", None) or "ComfyUI no completó el trabajo")[:2000]
             with studio.LOCK:
                 record = _read_record(studio.project_path(pid), record_path)
-                record.update(state=state, updated_at=studio.now(), completed_at=studio.now(),
+                record.update(state=state, stage="uncertain" if state == "uncertain" else "error",
+                              updated_at=studio.now(), completed_at=studio.now(),
                               error=error, prompt_id=prompt_id)
                 studio.save_json(record_path, record)
             return
+        with studio.LOCK:
+            record = _read_record(studio.project_path(pid), record_path)
+            record.update(state="running", stage="saving", updated_at=studio.now())
+            studio.save_json(record_path, record)
         actual = Path(str(data.get("output") or "")).resolve()
         if actual != output.resolve() or output.is_symlink() or not output.is_file() or output.stat().st_size <= 0:
             raise ValueError("El adaptador no entregó el MP4 esperado dentro del proyecto")
         with studio.LOCK:
             record = _read_record(studio.project_path(pid), record_path)
             record.update(
-                state="completed", updated_at=studio.now(), completed_at=studio.now(),
+                state="completed", stage="completed", updated_at=studio.now(), completed_at=studio.now(),
                 relative_path=f"medios_generados/{output.name}", bytes=output.stat().st_size,
                 model=data.get("model", "Wan 2.2 T2V local"),
                 workflow_provenance=data.get("workflow_provenance"),
@@ -240,7 +319,8 @@ def _run(pid: str, request_id: str, prompt: str, tool, record_path: Path, output
         with studio.LOCK:
             record = _read_record(studio.project_path(pid), record_path)
             prompt_id = getattr(exc, "prompt_id", None)
-            record.update(state="uncertain" if prompt_id else "failed", updated_at=studio.now(),
+            record.update(state="uncertain" if prompt_id else "failed",
+                          stage="uncertain" if prompt_id else "error", updated_at=studio.now(),
                           completed_at=studio.now(), error=str(exc)[:2000], prompt_id=prompt_id)
             studio.save_json(record_path, record)
     finally:

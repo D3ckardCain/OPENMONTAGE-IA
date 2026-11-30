@@ -260,6 +260,45 @@ def test_tool_failure_and_unknown_request_have_clear_states(text_video):
     assert missing.status_code == 404
 
 
+def test_receipt_exposes_only_valid_authoritative_progress():
+    now = "2026-11-29T12:00:00+00:00"
+    value = jobs._public({
+        "request_id": "a" * 32, "project_id": "project", "state": "running",
+        "stage": "generating", "created_at": now, "started_at": now,
+        "progress": {"value": 25, "max": 100},
+    })
+    assert value["stage"] == "generating"
+    assert value["elapsed_seconds"] >= 0
+    assert value["progress"] == {"value": 25, "max": 100, "percent": 25.0}
+
+    invalid = jobs._public({
+        "request_id": "b" * 32, "project_id": "project", "state": "running",
+        "created_at": now, "progress": {"value": 5, "max": 0},
+    })
+    assert invalid["stage"] == "generating"
+    assert "progress" not in invalid
+
+
+def test_comfy_progress_events_persist_to_same_project_receipt(text_video, monkeypatch):
+    _, pid, _ = text_video
+    request_id = "a" * 32
+    receipt_path = studio.project_path(pid) / "artifacts" / "text_to_video" / (request_id + ".json")
+    receipt_path.parent.mkdir(parents=True)
+    studio.save_json(receipt_path, {"request_id": request_id, "project_id": pid, "state": "queued"})
+    jobs.ACTIVE[(pid, request_id)] = object()
+    for event in (
+        {"event": "queued", "position": 2, "prompt_id": "comfy-123"},
+        {"event": "executing", "prompt_id": "comfy-123"},
+        {"value": 4, "max": 20, "prompt_id": "comfy-123"},
+        {"event": "execution_complete", "prompt_id": "comfy-123"},
+    ):
+        jobs._record_comfy_event(pid, request_id, receipt_path, event)
+    saved = studio.read_json(receipt_path)
+    assert saved["stage"] == "saving"
+    assert saved["prompt_id"] == "comfy-123"
+    assert saved["progress"] == {"value": 4, "max": 20}
+
+
 
 def test_long_brief_saves_without_blank_scenes_or_short_clip_consent(text_video):
     client, pid, _ = text_video
@@ -658,3 +697,6 @@ def test_studio_ui_keeps_project_scoped_text_to_video_contract():
     assert "async function analyzeTextVideoStoryboard" in source
     assert "await loadTextVideoStoryboardAvailability()" in source
     assert "Analizar y proponer storyboard local" in (Path(__file__).parents[2] / "backlot" / "ui" / "studio.html").read_text(encoding="utf-8")
+    assert "function textVideoProgressLabel(result)" in source
+    assert "result.elapsed_seconds" in source
+    assert "result.progress.max>0" in source

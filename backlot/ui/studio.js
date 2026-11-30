@@ -765,6 +765,16 @@ function textVideoReceiptDefinitelyMissing(message){return typeof message==='str
 function newTextVideoRequestId(){const bytes=crypto.getRandomValues(new Uint8Array(16));return [...bytes].map(x=>x.toString(16).padStart(2,'0')).join('')}
 function sleepTextVideo(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
 async function textVideoRequestStatus(pid,id){return await tryApi(`${textVideoRoot(pid)}/requests/${encodeURIComponent(id)}`)}
+function textVideoProgressLabel(result){
+  const stages={preparing:'Preparando',queued:'En cola',generating:'Generando',saving:'Guardando',completed:'Completado',error:'Error',uncertain:'Estado incierto'};
+  const stage=stages[result.stage]||stages[result.state]||'Estado desconocido';
+  const elapsed=Number.isFinite(result.elapsed_seconds)&&result.elapsed_seconds>=0?` · ${Math.floor(result.elapsed_seconds/60)}:${String(Math.floor(result.elapsed_seconds%60)).padStart(2,'0')}`:'';
+  const progress=result.progress;
+  const valid=progress&&Number.isFinite(progress.value)&&Number.isFinite(progress.max)&&progress.max>0&&progress.value>=0&&progress.value<=progress.max;
+  const percent=valid?` · ${Math.round(progress.value*100/progress.max)}%`:'';
+  const queued=Number.isInteger(result.queue_position)&&result.queue_position>=0?` · posición ${result.queue_position+1}`:'';
+  return `${stage}${elapsed}${percent}${result.stage==='queued'?queued:''}`;
+}
 async function finishTextVideoStatus(pid,id,result,epoch){
   if(epoch!==state.textToVideo.epoch||pid!==state.pid)return;
   const stateName=result.state||'unknown';state.textToVideo.phase=stateName;
@@ -778,7 +788,7 @@ async function finishTextVideoStatus(pid,id,result,epoch){
     textVideoStatus(result.error||`El trabajo terminó: ${stateName}. Puedes revisar el estado antes de iniciar otro.`,true);
   }else if(stateName==='interrupted'){
     textVideoStatus(result.error||'Estado incierto. Consulta ComfyUI antes de decidir si reintentas; no se reenviará automáticamente.',true);
-  }else{textVideoStatus(`Wan 2.2: ${stateName}${result.progress?` · ${result.progress}`:''}`)}
+  }else{textVideoStatus(`Wan 2.2 · ${textVideoProgressLabel(result)}${result.error?` · ${result.error}`:''}`)}
   textVideoControls();
 }
 async function pollTextVideo(pid,id,epoch){
@@ -790,7 +800,7 @@ async function pollTextVideo(pid,id,epoch){
     if(!['queued','running'].includes(result.state)){
       state.textToVideo.busy=false;await finishTextVideoStatus(pid,id,result,epoch);textVideoControls();renderTextVideoResults();return;
     }
-    textVideoStatus(`Wan 2.2: ${result.state}. El trabajo sigue en ComfyUI; no vuelvas a enviarlo.`);await sleepTextVideo(1500);
+    textVideoStatus(`Wan 2.2 · ${textVideoProgressLabel(result)}. El trabajo sigue en ComfyUI; no vuelvas a enviarlo.`);await sleepTextVideo(1500);
   }
   state.textToVideo.busy=false;state.textToVideo.phase='uncertain';textVideoStatus('La espera superó el límite de consulta. El recibo se conserva; consulta su estado antes de repetir.',true);textVideoControls();
 }
