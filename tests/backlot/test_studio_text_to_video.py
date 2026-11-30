@@ -374,7 +374,6 @@ def test_local_model_proposes_editable_grounded_60_second_storyboard(text_video,
     assert availability.status_code == 200 and availability.json()["available"] is True
     response = client.post("/api/studio/editor/text-to-video/storyboard", json={
         "original_request": original, "requested_duration_seconds": 60,
-        "requirements": {"place": "atención hospitalaria"},
     })
     assert response.status_code == 200, response.text
     plan = response.json()
