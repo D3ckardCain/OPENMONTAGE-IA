@@ -56,7 +56,7 @@ function Test-Models([string]$Root) {
 
 $transcriptStarted = $false
 try {
-    if (-not $IsWindows -and $PSVersionTable.PSVersion.Major -ge 6) {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
         throw "Este instalador requiere Windows PowerShell o PowerShell sobre Windows."
     }
     if (-not (Test-Path -LiteralPath $SourceRoot -PathType Container)) {
