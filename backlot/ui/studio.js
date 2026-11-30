@@ -532,15 +532,14 @@ function textVideoStatus(message,error=false){const node=$('#text-to-video-statu
 function textVideoBriefValues(){
   const t=state.textToVideo,prompt=$('#text-to-video-prompt')?.value||'',segments=t.brief?.technical_plan?.segments||[];
   const duration=textVideoExplicitDuration(prompt)||t.brief?.requested_duration_seconds||null;
-  const previous=t.brief?.requirements||{},requirements={protagonist:'',action:'',place:'',moment:'',appearance:'',secondary_characters:'',sound:''};
-  for(const key of Object.keys(requirements))if(typeof previous[key]==='string')requirements[key]=previous[key];
+  const requirements={};
   return {
     original_request:prompt,requested_duration_seconds:duration,requirements,
     acknowledgements:{allow_single_short_clip:$('#text-video-allow-short')?.checked===true,accept_silent_output:$('#text-video-accept-silent')?.checked===true},
     storyboard:t.storyboardMeta||null,
     scenes:[...($('#text-video-scenes')?.querySelectorAll('.text-video-scene')||[])].map((card,index)=>{
       const value=field=>card.querySelector('[data-scene-field="'+field+'"]')?.value??'',source=segments[index]||{};
-      return {duration_seconds:Number(value('duration_seconds')),description:String(card.dataset.sceneDescription||value('description')).trim(),question:String(source.question||'').trim(),answer:value('answer').trim(),question_required:source.question_required!==undefined?source.question_required:!!source.question,...(source.shot_role?{shot_role:source.shot_role}:{}),...(source.source_quotes?{source_quotes:source.source_quotes}:{}),...(source.question_reason?{question_reason:source.question_reason}:{})};
+      return {duration_seconds:Number(value('duration_seconds')),description:String(card.dataset.sceneDescription||value('description')).trim(),...(source.shot_role?{shot_role:source.shot_role}:{}),...(source.source_quotes?{source_quotes:source.source_quotes}:{})};
     })
   };
 }
@@ -561,25 +560,7 @@ function renderTextVideoScenes(brief,{open=false}={}){
     host.append(card);
   });
 }
-function fillTextVideoBrief(brief,{migrateLegacy=false,openScenes=false}={}){
-  const labels={protagonist:'Protagonista',action:'Acción',place:'Lugar',moment:'Momento',appearance:'Apariencia o vestuario',secondary_characters:'Personajes secundarios',sound:'Sonido solicitado'};
-  if(migrateLegacy){
-    const requirements={protagonist:'',action:'',place:'',moment:'',appearance:'',secondary_characters:'',sound:''};
-    for(const key of Object.keys(requirements))if(typeof brief.requirements?.[key]==='string')requirements[key]=brief.requirements[key];
-    const rows=String(brief.original_request||'').split(/\r?\n/),kept=[],migrated=[];
-    for(const row of rows){
-      const match=row.match(/^\s*([^:]{1,80}):\s*(.+?)\s*$/);
-      const key=match&&Object.keys(labels).find(name=>labels[name].toLocaleLowerCase()===match[1].trim().toLocaleLowerCase());
-      if(key&&match[2].trim()){if(!requirements[key])requirements[key]=match[2].trim();migrated.push(key)}else kept.push(row);
-    }
-    if(migrated.length){
-      brief.original_request=kept.join('\n').trim();
-      brief.requirements=requirements;
-      brief.storyboard=null;
-      brief.technical_plan={status:'analysis_required',segments:[],scene_generation_available:false,assembly_available:false};
-      state.textToVideo.storyboardMeta=null;
-    }
-  }
+function fillTextVideoBrief(brief,{openScenes=false}={}){
   state.textToVideo.brief=brief;state.textToVideo.storyboardMeta=brief.storyboard||null;
   const prompt=$('#text-to-video-prompt');if(prompt)prompt.value=brief.original_request||'';
   $('#text-video-allow-short').checked=brief.acknowledgements?.allow_single_short_clip===true;
@@ -734,7 +715,7 @@ function textVideoControls(){
   const allowShort=!!$('#text-video-allow-short')?.checked;
   const needsSilent=textVideoRequestsSound(promptValue),acceptSilent=!!$('#text-video-accept-silent')?.checked;
   const sceneCards=[...($('#text-video-scenes')?.querySelectorAll('.text-video-scene')||[])];
-  const sceneData=sceneCards.map((card,index)=>{const value=key=>card.querySelector('[data-scene-field="'+key+'"]')?.value.trim()||'',source=t.brief?.technical_plan?.segments?.[index]||{};return {duration:Number(value('duration_seconds')),description:String(card.dataset.sceneDescription||value('description')),question:String(source.question||''),answer:value('answer'),question_required:source.question_required!==undefined?source.question_required:card.dataset.questionRequired==='true'}});
+  const sceneData=sceneCards.map((card,index)=>{const value=key=>card.querySelector('[data-scene-field="'+key+'"]')?.value.trim()||'';return {duration:Number(value('duration_seconds')),description:String(card.dataset.sceneDescription||value('description'))}});
   const scenesReady=sceneData.length>=2&&sceneData.length<=200&&sceneData.every(row=>row.description&&Number.isFinite(row.duration)&&row.duration>0&&row.duration<=5.0625)&&Math.abs(sceneData.reduce((sum,row)=>sum+row.duration,0)-requested)<=0.01;
   const plan=t.brief?.technical_plan||{},planSaved=plan.status==='ready_for_scene_batch'&&plan.scene_generation_available===true&&plan.assembly_available===true;
   const reviewLabel=$('#text-video-plan-review-label'),reviewHelp=$('#text-video-plan-review-help'),review=$('#text-video-plan-approved');
