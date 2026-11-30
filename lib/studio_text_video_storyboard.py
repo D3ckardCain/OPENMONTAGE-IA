@@ -45,20 +45,26 @@ _SCHEMA = {
 def availability() -> dict[str, Any]:
     config = studio.settings()
     selected = config.get("model", "")
-    result = {"available": False, "model": selected or None, "runtime": "Ollama local", "requirements": []}
-    if not selected:
-        result["requirements"].append("Selecciona un modelo local instalado en Preferencias > Agente local.")
-        return result
+    result = {"available": False, "model": selected or None, "selection": "configured",
+              "runtime": "Ollama local", "requirements": []}
     try:
         response = studio.local_request(config["ollama_url"], "/api/tags", timeout=3)
         installed = [item.get("name") for item in response.get("models", []) if isinstance(item, dict)]
     except Exception as exc:
         result["requirements"].append(f"Ollama local no responde en {config['ollama_url']}: {type(exc).__name__}.")
         return result
-    if selected not in installed:
-        result["requirements"].append(f"El modelo seleccionado «{selected}» no aparece instalado en Ollama.")
+    if selected and selected in installed:
+        result["available"] = True
         return result
-    result["available"] = True
+    gemma = next((name for name in installed if isinstance(name, str)
+                  and name.partition(":")[0].casefold() == "gemma4"), None)
+    if gemma:
+        result.update(available=True, model=gemma, selection="auto_detected")
+        return result
+    if selected:
+        result["requirements"].append(f"El modelo seleccionado «{selected}» no aparece instalado en Ollama.")
+    else:
+        result["requirements"].append("No hay un modelo local configurado y Ollama no informa un modelo Gemma 4 instalado.")
     return result
 
 
@@ -73,7 +79,7 @@ def _source(value: object, name: str, sources: list[str]) -> str:
     return value
 
 
-def _validate(raw: object, original: str, requested: float | None, existing: dict) -> dict:
+def _validate(raw: object, original: str, requested: float | None, existing: dict, model: str) -> dict:
     if not isinstance(raw, dict) or set(raw) != {"duration_seconds", "requirements", "scenes"}:
         raise ValueError("La respuesta local no coincide con el esquema de storyboard")
     duration = raw["duration_seconds"]
@@ -124,10 +130,9 @@ def _validate(raw: object, original: str, requested: float | None, existing: dic
         cursor += length
     if abs(cursor - duration) > 0.01:
         raise ValueError("Las escenas no cubren la duración total solicitada")
-    config = studio.settings()
     return {"target_duration_seconds": duration, "maximum_clip_seconds": MAX_CLIP_SECONDS,
             "requirements": requirements, "segments": scenes,
-            "method": "ollama_local_json_schema", "model": config["model"],
+            "method": "ollama_local_json_schema", "model": model,
             "source_prompt_sha256": hashlib.sha256(original.encode("utf-8")).hexdigest(),
             "generated_at": studio.now(), "status": "ready_for_review", "editable": True,
             "source_prompt_preserved": True,
@@ -153,6 +158,7 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
     if not ready["available"]:
         raise RuntimeError("Storyboard local no disponible: " + " ".join(ready["requirements"]))
     config = studio.settings()
+    model = ready["model"]
     count = min(MAX_SCENES, math.ceil(float(requested_duration) / MAX_CLIP_SECONDS)) if requested_duration else MAX_SCENES
     schema = {**_SCHEMA, "properties": {**_SCHEMA["properties"], "scenes": {
         **_SCHEMA["properties"]["scenes"], "maxItems": max(1, count)}}}
@@ -170,7 +176,7 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
     request_data = {"original_request": original, "requested_duration_seconds": requested_duration,
                     "user_requirements": existing, "maximum_seconds_per_scene": MAX_CLIP_SECONDS}
     response = studio.local_request(config["ollama_url"], "/api/chat", {
-        "model": config["model"], "stream": False, "keep_alive": 0, "format": schema,
+        "model": model, "stream": False, "keep_alive": 0, "format": schema,
         "options": {"num_ctx": 8192, "num_predict": 4096, "temperature": 0},
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": json.dumps(request_data, ensure_ascii=False)}],
@@ -182,4 +188,4 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
         decoded = json.loads(content)
     except json.JSONDecodeError as exc:
         raise ValueError("La respuesta de Ollama no es JSON válido") from exc
-    return _validate(decoded, original, requested_duration, existing)
+    return _validate(decoded, original, requested_duration, existing, model)

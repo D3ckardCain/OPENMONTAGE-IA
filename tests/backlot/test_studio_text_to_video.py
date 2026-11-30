@@ -487,6 +487,40 @@ def test_missing_local_model_blocks_analysis_without_creating_blank_plan(text_vi
     assert FakeComfyUIVideo.calls == 0
 
 
+def test_storyboard_autodetects_exact_installed_gemma4_tag_without_changing_agent_model(text_video, monkeypatch):
+    client, _, _ = text_video
+    settings = {"model": "openmontage-qwen3-8b:q4_k_m-local", "ollama_url": "http://127.0.0.1:11434"}
+    monkeypatch.setattr(studio, "settings", lambda: dict(settings))
+    calls = []
+
+    def local_request(base, path, data=None, timeout=4, **kwargs):
+        calls.append((path, data))
+        if path == "/api/tags":
+            return {"models": [{"name": "gemma4:latest"}]}
+        assert path == "/api/chat"
+        assert data["model"] == "gemma4:latest"
+        return {"message": {"content": json.dumps(_storyboard_response(), ensure_ascii=False)}}
+
+    monkeypatch.setattr(studio, "local_request", local_request)
+    availability = client.get("/api/studio/editor/text-to-video/storyboard/availability")
+    assert availability.status_code == 200
+    assert availability.json()["available"] is True
+    assert availability.json()["model"] == "gemma4:latest"
+    assert availability.json()["selection"] == "auto_detected"
+
+    response = client.post("/api/studio/editor/text-to-video/storyboard", json={
+        "original_request": "Video educativo sobre atencion hospitalaria.",
+        "requested_duration_seconds": 60,
+        "requirements": {},
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["model"] == "gemma4:latest"
+    assert response.json()["source_prompt_preserved"] is True
+    assert [path for path, _ in calls] == ["/api/tags", "/api/tags", "/api/chat"]
+    assert settings["model"] == "openmontage-qwen3-8b:q4_k_m-local"
+    assert FakeComfyUIVideo.calls == 0
+
+
 def test_long_or_silent_generation_consents_are_independent(text_video, monkeypatch):
     client, pid, _ = text_video
     saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={

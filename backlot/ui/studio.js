@@ -592,7 +592,7 @@ async function loadTextVideoStoryboardAvailability(){
   const result=await tryApi('/api/studio/editor/text-to-video/storyboard/availability'),t=state.textToVideo;
   t.storyboardAvailability=result.__error?{available:false,requirements:['No se pudo consultar el modelo local: '+result.__error]}:result;
   const status=$('#text-video-storyboard-status');
-  if(status&&!t.storyboardMeta)status.textContent=t.storyboardAvailability.available?'Modelo local listo · '+t.storyboardAvailability.model+'. El análisis solo propone; guardar no genera.':'Storyboard bloqueado · '+(t.storyboardAvailability.requirements||['Modelo local no disponible']).join(' ');
+  if(status&&!t.storyboardMeta)status.textContent=t.storyboardAvailability.available?(t.storyboardAvailability.selection==='auto_detected'?'Gemma 4 detectado automáticamente · '+t.storyboardAvailability.model+'. Solo para storyboard; el modelo general no cambia.':'Modelo local listo · '+t.storyboardAvailability.model+'.')+' El análisis solo propone; guardar no genera.':'Storyboard bloqueado · '+(t.storyboardAvailability.requirements||['Modelo local no disponible']).join(' ');
   textVideoControls();
 }
 function textVideoExplicitDuration(text){
