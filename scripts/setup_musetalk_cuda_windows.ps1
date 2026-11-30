@@ -1,11 +1,28 @@
 [CmdletBinding()]
 param(
-    [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
+    [string]$RepoRoot = "",
     [string]$PythonExe = "",
     [string]$ModelsRoot = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
+    $scriptDirectory = $PSScriptRoot
+    if ([string]::IsNullOrWhiteSpace($scriptDirectory)) {
+        $scriptPath = $MyInvocation.MyCommand.Path
+        if (-not [string]::IsNullOrWhiteSpace($scriptPath)) {
+            $scriptDirectory = Split-Path -Parent $scriptPath
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($scriptDirectory)) {
+        $RepoRoot = (Get-Location).Path
+    } else {
+        $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $scriptDirectory "..")).Path
+    }
+} else {
+    $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+}
 $SourceRevision = "0a89dec45a0192b824e3cf4daf96c239440c5ed8"
 $SourceRoot = Join-Path $RepoRoot ".runtime\musetalk\sources\0a89dec45a01"
 $RuntimeRoot = Join-Path $RepoRoot ".runtime\musetalk-cuda-rtx4060"
