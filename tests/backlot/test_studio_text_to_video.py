@@ -727,7 +727,7 @@ def test_legacy_prompt_text_is_not_migrated_into_requirement_fields():
     source = script.read_text(encoding="utf-8")
     assert "migrateLegacy:true" not in source
     assert "brief.original_request=kept.join" not in source
-    assert "brief.technical_plan={status:'analysis_required',segments:[]" in source
+    assert "t.brief.technical_plan={...t.brief.technical_plan,status:'local_model_required',segments:[]" in source
     assert "t.brief.technical_plan={status:'analysis_failed',segments:[]" in source
 
 def test_studio_ui_keeps_project_scoped_text_to_video_contract():
