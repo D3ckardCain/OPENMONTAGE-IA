@@ -189,6 +189,8 @@ def inspect_longcat_variants(model_root: Path) -> dict[str, Any]:
             "shard_bytes": shard_bytes,
             "missing": required_missing,
             "complete_by_metadata": bool(shard_names) and not required_missing and config.get("_class_name") == "LongCatVideoAvatarTransformer3DModel",
+            "content_integrity_verified": False,
+            "integrity_check": "No se calculó SHA256; presencia y metadatos no demuestran que el contenido corresponda a esta variante oficial",
         }
     return variants
 
@@ -224,6 +226,7 @@ def longcat_comfy_report(
         reasons.append("El ComfyUI activo no ofrece nodos requeridos por la plantilla: " + ", ".join(missing_nodes))
     if not all(v["complete_by_metadata"] for v in variants.values()):
         reasons.append("Una o ambas variantes Diffusers tienen metadatos o fragmentos faltantes")
+    reasons.append("Preflight ligero: no calcula SHA256 de los shards; se requiere verificación de contenido oficial antes de habilitar generación")
     reasons.append(
         "La plantilla usa pesos Kijai/WanVideoWrapper en formato ComfyUI; los archivos F: son "
         "modelos oficiales Diffusers fragmentados y no se pueden intercambiar sin conversión validada"
@@ -235,6 +238,8 @@ def longcat_comfy_report(
         "flow": "separate_audio_driven_video_generation",
         "model_repo_revision": MODEL_REVISION,
         "model_variants": variants,
+        "content_integrity_verified": False,
+        "official_sha256_verification_required_before_generation": True,
         "template_path": str(TEMPLATE_PATH),
         "template_source_revision": TEMPLATE_REVISION,
         "template_required_nodes": sorted(required_nodes),
