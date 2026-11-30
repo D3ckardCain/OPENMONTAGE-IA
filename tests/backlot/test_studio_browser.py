@@ -2121,7 +2121,7 @@ def test_long_wan_ui_analyzes_prompt_without_requirement_questions(staged_backlo
         assert [scene["description"] for scene in body["scenes"]] == [
             "Plano general que muestra el entorno y la acción principal descritos en el encargo.",
             "Plano final que resume visualmente el propósito del encargo."]
-        assert all(not scene["question"] and not scene["answer"] for scene in body["scenes"])
+        assert all("question" not in scene and "answer" not in scene for scene in body["scenes"])
         assert body["request_id"] and len(body["request_id"]) == 32
         assert page.locator("#edit-revision").inner_text() == "Revisión 1"
         browser.close()
