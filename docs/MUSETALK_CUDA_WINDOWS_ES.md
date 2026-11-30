@@ -36,7 +36,7 @@ El proceso registra el resultado en `.runtime\musetalk-cuda-rtx4060\install.log`
 
 ## Qué significa “verificado”
 
-El cierre correcto confirma PyTorch/CUDA en la RTX 4060, importa MuseTalk/MMPose/MMCV y ejecuta una operación pequeña de NMS en la GPU. No carga pesos, no lee videos/audio, no realiza inferencia ni genera clips. La integración actual de Studio no cambia de runtime automáticamente; antes hay que revisar ese recibo y luego conectar y validar el flujo de lipsync. El primer render de validación seguirá siendo una tarea separada.
+El cierre correcto confirma PyTorch/CUDA en la RTX 4060, importa MuseTalk/MMPose/MMCV y ejecuta una operación pequeña de NMS en la GPU. No carga pesos, no lee videos/audio, no realiza inferencia ni genera clips. El adaptador de MuseTalk selecciona este runtime solo si ambos recibos dicen `ready`/`cuda-smoke-passed`, las versiones y el NMS CUDA coinciden y `nvidia-smi` sigue viendo una RTX 4060. En caso contrario conserva el runtime CPU y el preflight informa el bloqueo. La actualización de código requiere reiniciar Studio para que cargue el adaptador nuevo. Este smoke test no es una inferencia: todavía falta validar el flujo con un video y audio reales antes de declarar completo el lipsync.
 
 ## Limitaciones de compatibilidad
 
