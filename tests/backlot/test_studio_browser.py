@@ -1966,7 +1966,7 @@ def test_video_inspector_exposes_shared_capability_gated_crossfade(staged_backlo
         browser.close()
 
 
-def test_long_wan_ui_uses_prompt_and_only_asks_detected_clarifications(staged_backlot_server):
+def test_long_wan_ui_analyzes_prompt_without_requirement_questions(staged_backlot_server):
     """Synthetic storyboard asks only an unresolved question; no Wan models or media are used."""
     import json
     from copy import deepcopy
@@ -2030,16 +2030,13 @@ def test_long_wan_ui_uses_prompt_and_only_asks_detected_clarifications(staged_ba
             target = payload["requested_duration_seconds"]
             route.fulfill(json={
                 "target_duration_seconds": target, "maximum_clip_seconds": 5.0625,
-                "requirements": {"protagonist": None, "action": None, "place": None, "moment": None,
-                    "appearance": None, "secondary_characters": None, "sound": None},
                 "segments": [
                     {"index": 1, "start_seconds": 0, "end_seconds": 5, "duration_seconds": 5,
-                     "description": "Contexto basada en: «" + quote + "»", "shot_role": "context",
-                     "source_quotes": [quote], "question": "¿Debe aparecer el rostro del paciente?",
-                     "question_reason": "La solicitud no indica si debe mostrarse una persona identificable.",
-                     "question_required": True, "answer": "", "status": "requires_clarification"},
+                     "description": "Plano general que muestra el entorno y la acción principal descritos en el encargo.", "shot_role": "context",
+                     "source_quotes": [], "question": "", "question_reason": "",
+                     "question_required": False, "answer": "", "status": "ready"},
                     {"index": 2, "start_seconds": 5, "end_seconds": 10, "duration_seconds": 5,
-                     "description": "Cierre basada en: «" + quote + "»", "shot_role": "closing",
+                     "description": "Plano final que resume visualmente el propósito del encargo.", "shot_role": "closing",
                      "source_quotes": [quote], "question": "", "question_reason": "",
                      "question_required": False, "answer": "", "status": "ready"}],
                 "method": "ollama_local_json_schema", "model": "qwen-local:latest",
@@ -2097,19 +2094,21 @@ def test_long_wan_ui_uses_prompt_and_only_asks_detected_clarifications(staged_ba
         analyze.click()
         expect(rows).to_have_count(2)
         expect(page.locator("#text-video-scenes-details")).to_be_visible()
-        expect(page.locator("#text-video-scenes-summary")).to_contain_text("Aclaraciones necesarias")
+        expect(page.locator("#text-video-scenes-summary")).to_have_text("Revisar propuesta (2 escenas)")
         assert len(analysis_posts) == 1
         assert analysis_posts[0]["original_request"] == "Video actualizado de 10 segundos"
         assert analysis_posts[0]["requested_duration_seconds"] == 10
+        assert "requirements" not in analysis_posts[0]
         assert page.locator("#text-to-video-prompt").input_value() == "Video actualizado de 10 segundos"
         assert calls == [] and batch_posts == []
         expect(page.locator("#text-video-scenes .text-video-scene textarea")).to_have_count(0)
-        answer = rows.nth(0).locator("input[data-scene-field=answer]")
-        expect(answer).to_be_enabled()
+        expect(rows.locator("input[data-scene-field=answer]")).to_have_count(0)
         submit = page.locator("#text-to-video-submit")
         expect(submit).to_have_text("Generar escenas y ensamblar")
         expect(submit).to_be_disabled()
-        answer.fill("Usar una toma de manos con guantes, sin mostrar rostros.")
+        page.locator("#text-video-brief-save").click()
+        expect(page.locator("#text-video-plan-approved")).to_be_enabled()
+        page.locator("#text-video-plan-approved").check()
         expect(submit).to_be_enabled()
         expect(page.locator("#text-video-allow-short")).not_to_be_checked()
         submit.click()
@@ -2120,9 +2119,9 @@ def test_long_wan_ui_uses_prompt_and_only_asks_detected_clarifications(staged_ba
         assert body["expected_revision"] == 0
         assert body["accept_silent_output"] is False
         assert [scene["description"] for scene in body["scenes"]] == [
-            "Contexto basada en: «Video actualizado de 10 segundos»",
-            "Cierre basada en: «Video actualizado de 10 segundos»"]
-        assert body["scenes"][0]["answer"] == "Usar una toma de manos con guantes, sin mostrar rostros."
+            "Plano general que muestra el entorno y la acción principal descritos en el encargo.",
+            "Plano final que resume visualmente el propósito del encargo."]
+        assert all(not scene["question"] and not scene["answer"] for scene in body["scenes"])
         assert body["request_id"] and len(body["request_id"]) == 32
         assert page.locator("#edit-revision").inner_text() == "Revisión 1"
         browser.close()
