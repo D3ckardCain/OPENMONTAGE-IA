@@ -1,0 +1,369 @@
+"""Local MuseTalk video+audio post-processing adapter.
+
+The doctor is deliberately metadata-only. Model execution happens only when
+the registered tool is explicitly invoked with video, audio and output paths.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from tools.base_tool import (
+    BaseTool,
+    Determinism,
+    ExecutionMode,
+    ResourceProfile,
+    ToolResult,
+    ToolRuntime,
+    ToolStability,
+    ToolStatus,
+    ToolTier,
+)
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SOURCE_REVISION = "0a89dec45a0192b824e3cf4daf96c239440c5ed8"
+SOURCE_DIR = REPO_ROOT / ".runtime" / "musetalk" / "sources" / SOURCE_REVISION[:12]
+RUNTIME_PYTHON = REPO_ROOT / ".runtime" / "musetalk" / "venv" / "Scripts" / "python.exe"
+DEFAULT_MODELS = Path(r"D:\OPENMONTAJE-IA\DESCARGAS_MODELOS\TMElyralab--MuseTalk")
+MINIMUM_VRAM_MB = 4096  # upstream README reports a Windows test at 4 GB in fp16
+
+REQUIRED_MODEL_FILES = (
+    "musetalkV15/unet.pth",
+    "musetalkV15/musetalk.json",
+    "models/sd-vae/config.json",
+    "models/sd-vae/diffusion_pytorch_model.bin",
+    "models/whisper/config.json",
+    "models/whisper/preprocessor_config.json",
+    "models/whisper/pytorch_model.bin",
+    "models/dwpose/dw-ll_ucoco_384.pth",
+    "models/face-parse-bisent/79999_iter.pth",
+    "models/face-parse-bisent/resnet18-5c106cde.pth",
+)
+REQUIRED_DISTRIBUTIONS = (
+    "torch", "torchvision", "diffusers", "transformers", "mmcv", "mmengine",
+    "mmdet", "mmpose", "omegaconf", "opencv-python", "librosa",
+)
+
+
+def _metadata_versions(runtime_python: Path) -> dict[str, str]:
+    """Read installed distribution metadata without importing model code."""
+    site_packages = runtime_python.parent.parent / "Lib" / "site-packages"
+    found: dict[str, str] = {}
+    if not site_packages.is_dir():
+        return found
+    wanted = {name.lower().replace("_", "-") for name in REQUIRED_DISTRIBUTIONS}
+    for metadata in site_packages.glob("*.dist-info/METADATA"):
+        try:
+            with metadata.open("r", encoding="utf-8", errors="replace") as stream:
+                name = version = None
+                for line in stream:
+                    if line.startswith("Name: "):
+                        name = line[6:].strip().lower().replace("_", "-")
+                    elif line.startswith("Version: "):
+                        version = line[9:].strip()
+                    if name and version:
+                        break
+            if name in wanted and version:
+                found[name] = version
+        except OSError:
+            continue
+    return found
+
+
+def _gpu_memory() -> dict[str, Any]:
+    """Return driver-reported memory only; unavailable sensors remain null."""
+    executable = shutil.which("nvidia-smi")
+    if not executable:
+        return {"name": None, "total_mb": None, "free_mb": None, "available": False}
+    try:
+        result = subprocess.run(
+            [executable, "--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=3, check=True,
+        )
+        row = result.stdout.splitlines()[0].split(",")
+        if len(row) != 3:
+            raise ValueError("formato de nvidia-smi inesperado")
+        return {"name": row[0].strip(), "total_mb": int(row[1]), "free_mb": int(row[2]), "available": True}
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return {"name": None, "total_mb": None, "free_mb": None, "available": False}
+
+
+def _configured_binary(setting: str, command: str) -> str | None:
+    """Honor Studio's existing saved executable route before checking PATH."""
+    try:
+        from lib.production_studio import settings
+        configured = settings().get(setting)
+    except Exception:
+        configured = None
+    if configured:
+        candidate = Path(configured)
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which(command)
+
+
+def _cuda_runtime_available(runtime_python: Path, torch_version: str | None) -> bool | None:
+    """Probe CUDA support in the isolated interpreter without loading weights."""
+    if not torch_version or "+cpu" in torch_version.lower():
+        return False if torch_version else None
+    if not re.search(r"\+cu\d+", torch_version.lower()):
+        return None
+    try:
+        result = subprocess.run(
+            [str(runtime_python), "-c", "import torch; print('yes' if torch.cuda.is_available() else 'no')"],
+            capture_output=True, text=True, timeout=15, check=True,
+        )
+        return result.stdout.strip().splitlines()[-1].strip() == "yes"
+    except (OSError, subprocess.SubprocessError, IndexError):
+        return False
+
+
+def assess_musetalk(
+    *, source_dir: Path, runtime_python: Path, model_dir: Path,
+    ffmpeg: str | None, ffprobe: str | None, gpu: dict[str, Any],
+    versions: dict[str, str] | None = None, cuda_runtime_available: bool | None = None,
+) -> dict[str, Any]:
+    """Evaluate files, environment and minimum resource checks without loading weights."""
+    versions = versions if versions is not None else _metadata_versions(runtime_python)
+    required_source = source_dir / "scripts" / "inference.py"
+    missing = [str(model_dir / rel) for rel in REQUIRED_MODEL_FILES if not (model_dir / rel).is_file()]
+    missing_packages = [name for name in REQUIRED_DISTRIBUTIONS if name not in versions]
+    torch_version = versions.get("torch")
+    torch_cuda_build = bool(torch_version and re.search(r"\+cu\d+", torch_version.lower()))
+    if not torch_version:
+        cuda_torch: bool | None = None
+    elif "+cpu" in torch_version.lower() or not torch_cuda_build:
+        cuda_torch = False
+    elif cuda_runtime_available is None:
+        cuda_torch = None
+    else:
+        cuda_torch = cuda_runtime_available
+
+    reasons: list[str] = []
+    if not runtime_python.is_file():
+        reasons.append(f"No existe el Python aislado de MuseTalk: {runtime_python}")
+    if not required_source.is_file():
+        reasons.append(f"Falta el código de inferencia MuseTalk fijado: {required_source}")
+    if missing:
+        reasons.append("Faltan recursos de MuseTalk: " + ", ".join(missing))
+    if missing_packages:
+        reasons.append("Faltan dependencias en el runtime aislado: " + ", ".join(missing_packages))
+    if not ffmpeg:
+        reasons.append("FFmpeg no está en PATH; MuseTalk lo necesita para leer/escribir medios")
+    if not ffprobe:
+        reasons.append("FFprobe no está en PATH; no se puede validar que la salida conserve video y audio")
+    if cuda_torch is False:
+        if torch_version and "+cpu" in torch_version.lower():
+            reasons.append(f"El runtime de MuseTalk usa PyTorch CPU ({torch_version}); no puede usar la GPU local")
+        elif torch_cuda_build and cuda_runtime_available is False:
+            reasons.append("PyTorch declara CUDA pero torch.cuda.is_available() es falso en el runtime aislado")
+        elif not torch_cuda_build:
+            reasons.append(f"El runtime de MuseTalk no declara una compilación CUDA de PyTorch ({torch_version or 'versión desconocida'})")
+        else:
+            reasons.append("No se pudo acreditar un runtime PyTorch CUDA operativo")
+    elif cuda_torch is None:
+        reasons.append("No se pudo acreditar que el PyTorch aislado tenga soporte CUDA")
+    if gpu.get("total_mb") is None or gpu.get("free_mb") is None:
+        reasons.append("Memoria GPU disponible desconocida; no se puede validar el requisito local")
+    elif gpu["total_mb"] < MINIMUM_VRAM_MB or gpu["free_mb"] < MINIMUM_VRAM_MB:
+        reasons.append(
+            f"MuseTalk upstream se probó desde 4 GB VRAM en fp16; ahora hay "
+            f"{gpu['free_mb']} MiB libres de {gpu['total_mb']} MiB"
+        )
+
+    version_dir = model_dir / "musetalkV15"
+    return {
+        "available": not reasons,
+        "operation": "postprocess_video_with_audio",
+        "model_variant": "MuseTalk 1.5 (v15)" if (version_dir / "unet.pth").is_file() and (version_dir / "musetalk.json").is_file() else "unknown",
+        "source_revision": SOURCE_REVISION,
+        "source_dir": str(source_dir),
+        "runtime_python": str(runtime_python),
+        "runtime_versions": versions,
+        "cuda_torch": cuda_torch,
+        "torch_cuda_build": torch_cuda_build,
+        "gpu": gpu,
+        "minimum_vram_mb_upstream_test": MINIMUM_VRAM_MB,
+        "model_dir": str(model_dir),
+        "missing_model_files": missing,
+        "ffmpeg": ffmpeg,
+        "ffprobe": ffprobe,
+        "reasons": reasons,
+        "weights_loaded": False,
+        "inference_run": False,
+    }
+
+
+class MuseTalkLipSync(BaseTool):
+    name = "musetalk_lip_sync"
+    version = "0.2.0"
+    tier = ToolTier.GENERATE
+    capability = "avatar"
+    provider = "musetalk_local"
+    stability = ToolStability.EXPERIMENTAL
+    execution_mode = ExecutionMode.SYNC
+    determinism = Determinism.STOCHASTIC
+    runtime = ToolRuntime.LOCAL_GPU
+    dependencies = []  # examined in the isolated MuseTalk environment
+    install_instructions = "Usa el runtime preparado en .runtime/musetalk; no instala ni descarga nada automáticamente."
+    capabilities = ["lip_sync", "video_audio_postprocess", "audio_video_alignment"]
+    agent_skills = ["ffmpeg"]
+    supports = {
+        "offline": True,
+        "operation": "postprocess existing video mouth movements against supplied audio",
+        "automatic_downloads": False,
+        "no_silent_video_generation": True,
+    }
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "operation": {"type": "string", "enum": ["preflight", "postprocess"], "default": "preflight"},
+            "video_path": {"type": "string"},
+            "audio_path": {"type": "string"},
+            "output_path": {"type": "string"},
+            "use_float16": {"type": "boolean", "default": True},
+            "timeout_seconds": {"type": "integer", "minimum": 60, "maximum": 7200, "default": 1800},
+        },
+        "additionalProperties": False,
+    }
+    resource_profile = ResourceProfile(cpu_cores=4, ram_mb=8192, vram_mb=MINIMUM_VRAM_MB, disk_mb=2048)
+    idempotency_key_fields = ["video_path", "audio_path", "model_variant"]
+    side_effects = ["writes a new lip-synced MP4 to output_path; never overwrites existing files"]
+    user_visible_verification = ["Check the generated file contains video and audio streams and review sync quality"]
+
+    def _locations(self) -> tuple[Path, Path, Path]:
+        model_dir = Path(os.environ.get("OPENMONTAGE_MUSETALK_MODELS", str(DEFAULT_MODELS)))
+        source_dir = Path(os.environ.get("OPENMONTAGE_MUSETALK_SOURCE", str(SOURCE_DIR)))
+        python = Path(os.environ.get("OPENMONTAGE_MUSETALK_PYTHON", str(RUNTIME_PYTHON)))
+        return source_dir, python, model_dir
+
+    def diagnose(self) -> dict[str, Any]:
+        source, python, models = self._locations()
+        return assess_musetalk(
+            source_dir=source,
+            runtime_python=python,
+            model_dir=models,
+            ffmpeg=_configured_binary("ffmpeg_path", "ffmpeg"),
+            ffprobe=_configured_binary("ffprobe_path", "ffprobe"),
+            gpu=_gpu_memory(),
+            cuda_runtime_available=_cuda_runtime_available(python, _metadata_versions(python).get("torch")),
+        )
+
+    def get_status(self) -> ToolStatus:
+        return ToolStatus.AVAILABLE if self.diagnose()["available"] else ToolStatus.UNAVAILABLE
+
+    def estimate_cost(self, inputs: dict[str, Any]) -> float:
+        return 0.0
+
+    def estimate_runtime(self, inputs: dict[str, Any]) -> float:
+        return 300.0
+
+    def execute(self, inputs: dict[str, Any]) -> ToolResult:
+        report = self.diagnose()
+        if inputs.get("operation", "preflight") == "preflight":
+            return ToolResult(success=True, data=report, model="MuseTalk 1.5")
+        if not report["available"]:
+            return ToolResult(success=False, data={"preflight": report}, error="MuseTalk no está listo: " + "; ".join(report["reasons"]))
+
+        video = Path(str(inputs.get("video_path", ""))).resolve()
+        audio = Path(str(inputs.get("audio_path", ""))).resolve()
+        output = Path(str(inputs.get("output_path", ""))).resolve()
+        if not video.is_file() or not audio.is_file():
+            return ToolResult(success=False, error="Se requieren un video fuente y un archivo de audio existentes")
+        if not output.is_absolute() or output.suffix.lower() != ".mp4":
+            return ToolResult(success=False, error="output_path debe ser una ruta absoluta con extensión .mp4")
+        if output.exists():
+            return ToolResult(success=False, error=f"La salida ya existe; no se sobrescribe: {output}")
+        if not output.parent.is_dir():
+            return ToolResult(success=False, error=f"No existe la carpeta de salida del proyecto: {output.parent}")
+
+        source, python, models = self._locations()
+        supported_video = {".mp4", ".avi", ".mov", ".flv", ".mkv"}
+        supported_audio = {".wav", ".mp3", ".m4a", ".flac", ".ogg"}
+        if video.suffix.lower() not in supported_video or audio.suffix.lower() not in supported_audio:
+            return ToolResult(success=False, error="MuseTalk requiere video MP4/AVI/MOV/FLV/MKV y audio WAV/MP3/M4A/FLAC/OGG")
+
+        started = time.monotonic()
+        jobs_root = REPO_ROOT / ".runtime" / "musetalk" / "jobs"
+        jobs_root.mkdir(parents=True, exist_ok=True)
+        work_root = Path(tempfile.mkdtemp(prefix="job-", dir=jobs_root))
+        output_created = False
+        try:
+            # Upstream calls ffmpeg through shell strings. Stage the two inputs
+            # under fixed, shell-safe names in the isolated runtime directory.
+            staged_video = work_root / ("input-video" + video.suffix.lower())
+            staged_audio = work_root / ("driving-audio" + audio.suffix.lower())
+            shutil.copy2(video, staged_video)
+            shutil.copy2(audio, staged_audio)
+            result_dir = work_root / "results"
+            config_path = work_root / "inference.yaml"
+            config_path.write_text(json.dumps({"task_0": {
+                "video_path": str(staged_video), "audio_path": str(staged_audio), "result_name": "musetalk-result.mp4",
+            }}), encoding="utf-8")
+            env = os.environ.copy()
+            old_pythonpath = env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = str(source) + (os.pathsep + old_pythonpath if old_pythonpath else "")
+            ffmpeg = report["ffmpeg"]
+            args = [
+                str(python), "-m", "scripts.inference",
+                "--inference_config", str(config_path),
+                "--result_dir", str(result_dir),
+                "--unet_model_path", str(models / "musetalkV15" / "unet.pth"),
+                "--unet_config", str(models / "musetalkV15" / "musetalk.json"),
+                "--whisper_dir", str(models / "models" / "whisper"),
+                "--vae_type", "sd-vae",
+                "--ffmpeg_path", str(Path(ffmpeg).parent),
+                "--version", "v15", "--batch_size", "4",
+            ]
+            if inputs.get("use_float16", True):
+                args.append("--use_float16")
+            completed = subprocess.run(
+                args, cwd=models, env=env, capture_output=True, text=True,
+                timeout=int(inputs.get("timeout_seconds", 1800)), check=False,
+            )
+            if completed.returncode:
+                detail = (completed.stderr or completed.stdout)[-3000:]
+                return ToolResult(success=False, error=f"MuseTalk terminó con código {completed.returncode}: {detail}")
+            generated = result_dir / "v15" / "musetalk-result.mp4"
+            if not generated.is_file() or generated.stat().st_size <= 0:
+                return ToolResult(success=False, error="MuseTalk no produjo el MP4 esperado en su carpeta temporal")
+            probe = subprocess.run(
+                [report["ffprobe"], "-v", "error", "-show_streams", "-show_format", "-of", "json", str(generated)],
+                capture_output=True, text=True, timeout=30, check=True,
+            )
+            metadata = json.loads(probe.stdout)
+            kinds = {stream.get("codec_type") for stream in metadata.get("streams", [])}
+            if not {"video", "audio"}.issubset(kinds):
+                return ToolResult(success=False, error="La salida de MuseTalk no contiene simultáneamente audio y video")
+            # Exclusive create prevents a race from replacing an existing
+            # project file. A partial file is removed only if this call made it.
+            with output.open("xb") as target:
+                output_created = True
+                with generated.open("rb") as source_file:
+                    shutil.copyfileobj(source_file, target)
+            shutil.copystat(generated, output)
+            return ToolResult(
+                success=True,
+                data={"model": "MuseTalk 1.5", "source_video": str(video), "driving_audio": str(audio),
+                      "output": str(output), "streams": sorted(kinds), "ffprobe": metadata},
+                artifacts=[str(output)], duration_seconds=round(time.monotonic() - started, 2), model="MuseTalk 1.5",
+            )
+        except subprocess.TimeoutExpired:
+            if output_created:
+                output.unlink(missing_ok=True)
+            return ToolResult(success=False, error="MuseTalk superó el límite de tiempo; no se reenvió ni reintentó automáticamente")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            if output_created:
+                output.unlink(missing_ok=True)
+            return ToolResult(success=False, error=f"Error en posproceso MuseTalk: {exc}")
+        finally:
+            shutil.rmtree(work_root, ignore_errors=True)
