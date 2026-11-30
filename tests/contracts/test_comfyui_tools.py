@@ -634,7 +634,10 @@ class TestWebsocketWait:
         entry = client.wait_ws("p1", timeout=5, on_progress=progress_events.append)
 
         assert entry == {"outputs": {"9": {}}}
-        assert progress_events == [{"value": 2, "max": 20, "prompt_id": "p1"}]
+        assert progress_events == [
+            {"value": 2, "max": 20, "prompt_id": "p1"},
+            {"node": None, "prompt_id": "p1", "event": "execution_complete"},
+        ]
 
     def test_wait_ws_execution_error_raises_with_prompt_id(self, monkeypatch):
         from tools._comfyui.client import ComfyUIClient, ComfyUIError

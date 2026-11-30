@@ -699,4 +699,4 @@ def test_studio_ui_keeps_project_scoped_text_to_video_contract():
     assert "Analizar y proponer storyboard local" in (Path(__file__).parents[2] / "backlot" / "ui" / "studio.html").read_text(encoding="utf-8")
     assert "function textVideoProgressLabel(result)" in source
     assert "result.elapsed_seconds" in source
-    assert "result.progress.max>0" in source
+    assert "progress.max>0" in source
