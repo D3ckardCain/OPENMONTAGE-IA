@@ -27,6 +27,80 @@ def create_editor_router(body):
     def capabilities():
         return editor_capabilities()
 
+    @router.get('/text-to-video/dictation/availability')
+    def text_video_dictation_availability():
+        from lib.model_adapters import diagnostics
+        info = diagnostics('faster-whisper')
+        return {
+            'available': info.get('ready') is True,
+            'model': Path(info.get('model_dir') or '').name or None,
+            'reason': '; '.join(info.get('problems') or []),
+        }
+
+    @router.post('/text-to-video/dictation')
+    async def text_video_dictation(request: Request):
+        from starlette.concurrency import run_in_threadpool
+
+        media_type = request.headers.get('content-type', '').split(';', 1)[0].strip().lower()
+        extensions = {
+            'audio/webm': '.webm',
+            'audio/ogg': '.ogg',
+            'audio/wav': '.wav',
+            'audio/x-wav': '.wav',
+            'audio/mp4': '.m4a',
+            'audio/mpeg': '.mp3',
+        }
+        extension = extensions.get(media_type)
+        if not extension:
+            raise HTTPException(415, 'Formato de audio no compatible con el dictado local.')
+        limit = 10 * 1024 * 1024
+        content_length = request.headers.get('content-length')
+        if content_length:
+            try:
+                if int(content_length) > limit:
+                    raise HTTPException(413, 'El audio supera el límite de 10 MB.')
+            except ValueError:
+                raise HTTPException(400, 'Tamaño de audio inválido.')
+        chunks = []
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > limit:
+                raise HTTPException(413, 'El audio supera el límite de 10 MB.')
+            chunks.append(chunk)
+        if not total:
+            raise HTTPException(400, 'No se recibió audio para transcribir.')
+
+        from lib.model_adapters import diagnostics
+        info = diagnostics('faster-whisper')
+        if info.get('ready') is not True:
+            raise HTTPException(503, '; '.join(info.get('problems') or ['Faster-Whisper local no está disponible.']))
+
+        with tempfile.TemporaryDirectory(prefix='openmontage-dictation-') as temporary:
+            root = Path(temporary)
+            audio_path = root / ('recording' + extension)
+            output_path = root / 'output'
+            output_path.mkdir()
+            audio_path.write_bytes(b''.join(chunks))
+            from tools.models.local_adapters import model_faster_whisper
+            adapter = model_faster_whisper()
+            result = await run_in_threadpool(adapter.execute, {
+                'input_path': str(audio_path),
+                'output_dir': str(output_path),
+                'device': 'cpu',
+                'timeout': 240,
+            })
+            if not getattr(result, 'success', False):
+                raise HTTPException(503, getattr(result, 'error', None) or 'Faster-Whisper no pudo transcribir el audio.')
+            data = getattr(result, 'data', {}) or {}
+            transcription = data.get('result', data) if isinstance(data, dict) else {}
+            segments = transcription.get('segments', []) if isinstance(transcription, dict) else []
+            text = ' '.join(str(segment.get('text', '')).strip() for segment in segments if isinstance(segment, dict))
+            text = ' '.join(text.split())[:20000]
+            if not text:
+                raise HTTPException(422, 'El reconocimiento local no encontró palabras.')
+            return {'text': text, 'language': transcription.get('language') or 'auto'}
+
     @router.get('/text-to-video/storyboard/availability')
     def text_video_storyboard_availability():
         from lib.studio_text_video_storyboard import availability

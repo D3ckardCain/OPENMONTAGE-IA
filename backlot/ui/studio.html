@@ -66,7 +66,7 @@
       <p id="notice" class="inline-note" role="status" aria-live="polite"></p>
       <section id="module-video" class="module-page active" data-page="video">
         <div class="page-heading"><div><p class="eyebrow">ESPACIO DE EDICIÓN</p><h1>Vídeo</h1></div><div class="project-picker"><label for="project-select">Proyecto</label><select id="project-select"><option value="">Selecciona un proyecto</option></select><button id="new-project-inline" class="square-button" aria-label="Crear proyecto"><svg><use href="#i-plus"/></svg></button></div></div>
-        <section id="universal-video-plan" class="panel universal-video-plan" aria-labelledby="universal-video-plan-title">
+        <section id="universal-video-plan" class="panel universal-video-plan" aria-labelledby="universal-video-plan-title" hidden>
           <div class="panel-head"><div><span class="overline">ENCARGO</span><h2 id="universal-video-plan-title">Plan de producción</h2></div><span id="video-plan-model-status" class="status-pill neutral">Comprobando modelo local…</span></div>
           <div class="video-plan-input-grid">
             <label class="video-plan-wide" for="video-plan-request">Describe el vídeo con tus palabras<textarea id="video-plan-request" maxlength="12000" rows="3" placeholder="¿Qué quieres comunicar o contar? No necesitas completar campos temáticos."></textarea></label>
@@ -92,29 +92,18 @@
         </div>
         <section id="text-to-video-panel" class="text-to-video-panel panel" aria-label="Generación local Wan 2.2" hidden>
           <form id="text-to-video-form" class="text-to-video-form">
-            <label for="text-to-video-prompt">Prompt para Wan 2.2</label>
-            <textarea id="text-to-video-prompt" maxlength="12000" rows="3" placeholder="Describe el vídeo con tus palabras…" required disabled></textarea>
-            <div class="text-video-brief-fields">
-              <label>Protagonista<input id="text-video-protagonist" maxlength="2000" disabled></label>
-              <label>Acción<input id="text-video-action" maxlength="2000" disabled></label>
-              <label>Lugar<input id="text-video-place" maxlength="2000" disabled></label>
-              <label>Momento<input id="text-video-moment" maxlength="2000" disabled></label>
-              <label>Apariencia o vestuario<input id="text-video-appearance" maxlength="2000" disabled></label>
-              <label>Personajes secundarios<input id="text-video-secondary" maxlength="2000" disabled></label>
-              <label>Duración solicitada (s)<input id="text-video-duration" type="number" min="0.1" max="3600" step="0.1" disabled></label>
-              <label>Sonido solicitado<input id="text-video-sound" maxlength="2000" disabled></label>
-            </div>
+            <div class="text-video-prompt-head"><label for="text-to-video-prompt">Prompt del vídeo</label><button id="text-video-dictate" class="quiet-button" type="button" aria-pressed="false">Dictar</button></div>
+            <textarea id="text-to-video-prompt" maxlength="12000" rows="4" placeholder="Escribe o dicta lo que quieres crear. No tienes que completar campos separados." required disabled></textarea>
+            <span id="text-video-dictation-status" class="text-video-dictation-status" role="status" aria-live="polite">Dictado local con Faster-Whisper; el audio permanece en este equipo.</span>
             <div id="text-video-brief-plan" class="inline-note" role="status" aria-live="polite"></div>
-            <div class="text-video-storyboard-actions"><button id="text-video-storyboard-generate" class="quiet-button" type="button" disabled>Analizar y proponer storyboard local</button><span id="text-video-storyboard-status" role="status" aria-live="polite">Comprueba el modelo local disponible; guardar no genera.</span></div>
-            <details id="text-video-scenes-details" class="text-video-scenes-details">
-              <summary>Opciones avanzadas · escenas y aclaraciones</summary>
-              <p>Cuando un modelo local esté disponible, Studio propone y distribuye la duración total según el workflow. Revisa o edita las escenas; las preguntas necesarias aparecen aquí. Guardar no inicia generaciones.</p>
-              <div id="text-video-scenes" class="text-video-scenes"></div><button id="text-video-add-scene" class="quiet-button" type="button" disabled>Añadir escena manual</button>
-              <small id="text-video-scenes-limit">Guardar el encargo no consulta modelos ni inicia generaciones.</small>
+            <div class="text-video-storyboard-actions"><button id="text-video-storyboard-generate" class="quiet-button" type="button" disabled>Analizar encargo</button><span id="text-video-storyboard-status" role="status" aria-live="polite">El análisis local propondrá las escenas; guardar no genera.</span></div>
+            <details id="text-video-scenes-details" class="text-video-scenes-details" hidden>
+              <summary id="text-video-scenes-summary">Aclaraciones del análisis</summary>
+              <div id="text-video-scenes" class="text-video-scenes"></div>
             </details>
-            <div class="text-video-consents">
-              <label><input id="text-video-allow-short" type="checkbox" disabled> Acepto generar un solo clip corto aunque no cumpla la duración solicitada.</label>
-              <label><input id="text-video-accept-silent" type="checkbox" disabled> Entiendo que Wan entregará vídeo mudo; añadir sonido local es otra etapa.</label>
+            <div id="text-video-consents" class="text-video-consents" hidden>
+              <label id="text-video-allow-short-label"><input id="text-video-allow-short" type="checkbox" disabled> Acepto generar un solo clip corto aunque no cumpla la duración solicitada.</label>
+              <label id="text-video-accept-silent-label"><input id="text-video-accept-silent" type="checkbox" disabled> Entiendo que Wan entregará vídeo mudo; añadir sonido local es otra etapa.</label>
             </div>
             <button id="text-video-brief-save" class="quiet-button" type="button" disabled>Guardar encargo y plan</button>
             <div class="text-to-video-actions"><span id="text-to-video-status" class="text-to-video-status" role="status" aria-live="polite">Selecciona un proyecto para comprobar el flujo local.</span><div class="text-to-video-buttons"><button id="text-to-video-check" class="quiet-button" type="button" disabled>Consultar estado</button><button id="text-video-batch-assemble" class="quiet-button" type="button" hidden disabled>Ensamblar tramos listos</button><button id="text-to-video-submit" class="primary-button" type="submit" disabled>Generar en este proyecto</button></div></div>
