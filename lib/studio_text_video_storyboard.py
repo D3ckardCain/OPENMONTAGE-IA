@@ -24,12 +24,11 @@ _SCHEMA = {
         "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_DURATION_SECONDS},
         "scenes": {"type": "array", "minItems": 1, "maxItems": MAX_SCENES, "items": {
             "type": "object", "additionalProperties": False,
-            "required": ["duration_seconds", "shot_role", "source_quotes"],
+            "required": ["duration_seconds", "shot_role", "description"],
             "properties": {
                 "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_DURATION_SECONDS},
                 "shot_role": {"type": "string", "enum": list(SHOT_ROLES)},
-                "source_quotes": {"type": "array", "minItems": 1, "maxItems": 4,
-                                  "items": {"type": "string", "minLength": 1, "maxLength": MAX_REQUEST_CHARS}},
+                "description": {"type": "string", "minLength": 1, "maxLength": 1500},
             },
         }},
     },
@@ -128,26 +127,23 @@ def _validate(raw: object, original: str, requested: float | None, existing: dic
         raise ValueError(f"El modelo local debe proponer exactamente {expected_count} escenas para cubrir la duración solicitada")
     scenes, cursor = [], 0.0
     for index, item in enumerate(scenes_raw, 1):
-        if not isinstance(item, dict) or not {"duration_seconds", "shot_role", "source_quotes"}.issubset(item):
+        if not isinstance(item, dict) or not {"duration_seconds", "shot_role", "description"}.issubset(item):
             raise ValueError(f"Escena {index}: esquema no válido")
-        length, role, quotes = item["duration_seconds"], item["shot_role"], item["source_quotes"]
+        length, role, description = item["duration_seconds"], item["shot_role"], item["description"]
         if (isinstance(length, bool) or not isinstance(length, (int, float))
                 or not math.isfinite(length) or not 0.1 <= length <= MAX_DURATION_SECONDS):
             raise ValueError(f"Escena {index}: duración propuesta no válida")
-        if role not in SHOT_ROLES or not isinstance(quotes, list) or not quotes:
-            raise ValueError(f"Escena {index}: se requiere función visual y cita literal")
-        for quote in quotes:
-            if not isinstance(quote, str) or not quote.strip() or quote not in original:
-                raise ValueError(f"Escena {index}: cita que no aparece literalmente en el encargo")
+        if role not in SHOT_ROLES or not isinstance(description, str) or not description.strip() or len(description) > 1500 or "\x00" in description:
+            raise ValueError(f"Escena {index}: descripción visual no válida")
         question = reason = ""
         required = False
         # Durations from local models are often rounded or exceed a clip limit.
         # Treat them as suggestions and distribute the requested total evenly.
         length = duration / expected_count
-        description = f"{SHOT_ROLES[role]} basada en: " + " · ".join(f"«{quote.strip()}»" for quote in quotes)
+        description = description.strip()
         scenes.append({"index": index, "start_seconds": round(cursor, 6), "end_seconds": round(cursor + length, 6),
                        "duration_seconds": length, "description": description, "shot_role": role,
-                       "source_quotes": quotes, "question": question, "question_reason": reason,
+                       "source_quotes": [], "question": question, "question_reason": reason,
                        "question_required": required, "answer": "",
                        "status": "requires_clarification" if question and required else "ready"})
         cursor += length
@@ -220,8 +216,8 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
         "Interpreta el encargo completo como una instrucción editorial, no como un formulario de campos. "
         "Propón visualmente las escenas que mejor representen lo pedido. No pidas aclaraciones ni devuelvas preguntas. "
         "Si falta un dato específico, omítelo o usa una representación visual genérica coherente con el encargo; no inventes nombres, cifras, hechos, medicamentos, dosis ni afirmaciones clínicas. "
-        "Cada source_quotes debe ser una subcadena literal exacta del encargo original y justificar el tema de la escena. "
-        "La descripción puede traducir esa cita a una indicación visual clara, sin añadir hechos. "
+        "Escribe para cada escena una indicación visual concreta y natural que transforme el encargo en imágenes filmables. "
+        "No copies simplemente una cita ni exijas que el usuario complete campos. "
         "Sugiere orden y roles de plano; la propuesta es editable y nunca ejecuta el generador. "
         "Reparte toda la duración entre escenas, cada una dentro del máximo técnico por solicitud Wan. " + duration_note
     )
