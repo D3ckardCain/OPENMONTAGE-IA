@@ -332,7 +332,7 @@ def _storyboard_response(*, clarification=None, quote="atención hospitalaria"):
         "scenes": [{
             "duration_seconds": 5,
             "shot_role": role_cycle[index % len(role_cycle)],
-            "source_quotes": [quote],
+            "description": f"Plano cinematográfico que muestra {quote} de forma clara y natural.",
         } for index in range(12)],
     }
     if clarification:
@@ -385,7 +385,7 @@ def test_local_model_proposes_editable_grounded_60_second_storyboard(text_video,
     assert len(plan["segments"]) == 12
     assert round(sum(scene["duration_seconds"] for scene in plan["segments"]), 6) == 60
     assert max(scene["duration_seconds"] for scene in plan["segments"]) <= 5.0625
-    assert all("atención hospitalaria" in quote for scene in plan["segments"] for quote in scene["source_quotes"])
+    assert all("atención hospitalaria" in scene["description"] for scene in plan["segments"])
     assert [path for path, _ in calls] == ["/api/tags", "/api/tags", "/api/chat"]
 
     saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
@@ -475,21 +475,24 @@ def test_local_storyboard_ignores_legacy_clarifications_and_never_blocks(text_vi
         "scenes": _editable_scenes(plan),
     })
     assert saved.status_code == 200
-    assert saved.json()["technical_plan"]["status"] == "ready_for_generation"
+    assert saved.json()["technical_plan"]["status"] == "ready_for_scene_batch"
     assert saved.json()["technical_plan"]["scene_generation_available"] is True
     assert FakeComfyUIVideo.calls == 0
 
 
 
-def test_local_storyboard_rejects_unsupported_medical_claims(text_video, monkeypatch):
+def test_local_storyboard_does_not_block_on_legacy_requirement_fields(text_video, monkeypatch):
     client, _, _ = text_video
-    _mock_local_storyboard(monkeypatch, quote="ibuprofeno 800 mg")
+    _mock_local_storyboard(monkeypatch)
     response = client.post("/api/studio/editor/text-to-video/storyboard", json={
         "original_request": "Video educativo de 60 segundos sobre una visita al hospital.",
-        "requested_duration_seconds": 60, "requirements": {},
+        "requested_duration_seconds": 60,
+        "requirements": {"moment": "por la mañana", "sound": "música suave"},
     })
-    assert response.status_code == 400
-    assert "no aparece" in response.json()["detail"]
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    assert len(plan["segments"]) == 12
+    assert all(not scene["question"] and scene["question_required"] is False for scene in plan["segments"])
     assert FakeComfyUIVideo.calls == 0
 
 
