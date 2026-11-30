@@ -532,7 +532,7 @@ function textVideoStatus(message,error=false){const node=$('#text-to-video-statu
 function textVideoBriefValues(){
   const t=state.textToVideo,prompt=$('#text-to-video-prompt')?.value||'',segments=t.brief?.technical_plan?.segments||[];
   const duration=textVideoExplicitDuration(prompt)||t.brief?.requested_duration_seconds||null;
-  const requirements={};
+  const requirements={protagonist:'',action:'',place:'',moment:'',appearance:'',secondary_characters:'',sound:''};
   return {
     original_request:prompt,requested_duration_seconds:duration,requirements,
     acknowledgements:{allow_single_short_clip:$('#text-video-allow-short')?.checked===true,accept_silent_output:$('#text-video-accept-silent')?.checked===true},
@@ -570,7 +570,7 @@ function fillTextVideoBrief(brief,{openScenes=false}={}){
 async function loadTextVideoBrief(pid){
   const brief=await tryApi(textVideoRoot(pid)+'/brief');
   if(brief.__error){state.textToVideo.brief=null;textVideoStatus('No se pudo recuperar el encargo: '+brief.__error,true);textVideoControls();return false}
-  fillTextVideoBrief(brief,{migrateLegacy:true});return true;
+  fillTextVideoBrief(brief);return true;
 }
 async function loadTextVideoStoryboardAvailability(){
   const result=await tryApi('/api/studio/editor/text-to-video/storyboard/availability'),t=state.textToVideo;
@@ -965,10 +965,10 @@ async function submitTextVideo(event){
       textVideoStatus('Revisa las escenas y marca la aprobación explícita antes de generar.',true);return
     }
     const scenes=brief.scenes||[];
-    if(scenes.length<2||scenes.length>200||scenes.some(row=>!row.description.trim()||(row.question.trim()&&row.question_required&&!row.answer.trim()))||
+    if(scenes.length<2||scenes.length>200||scenes.some(row=>!row.description.trim())||
       scenes.some(row=>!Number.isFinite(row.duration_seconds)||row.duration_seconds<=0||row.duration_seconds>5.0625)||
       Math.abs(scenes.reduce((sum,row)=>sum+row.duration_seconds,0)-Number(brief.requested_duration_seconds))>.01){
-      textVideoStatus('Analiza el encargo y responde las aclaraciones necesarias; Studio propone y distribuye las escenas automáticamente.',true);return
+      textVideoStatus('Analiza y revisa el plan de escenas antes de generar. Studio propone y distribuye las escenas automáticamente.',true);return
     }
   }
   const prompt=composeTextVideoPrompt(brief);
@@ -1008,7 +1008,7 @@ $('#text-to-video-prompt')?.addEventListener('input',()=>{
   const t=state.textToVideo,value=$('#text-to-video-prompt').value;t.storyboardSourceVersion=(t.storyboardSourceVersion||0)+1;
   if(t.brief){
     t.brief.original_request=value;t.brief.requested_duration_seconds=textVideoExplicitDuration(value)||null;
-    t.brief.requirements={protagonist:'',action:'',place:'',moment:'',appearance:'',secondary_characters:'',sound:''};
+    t.brief.requirements={};
   }
   t.storyboardMeta=null;if(t.brief){t.brief.storyboard=null;t.brief.technical_plan={...t.brief.technical_plan,status:'local_model_required',segments:[],scene_generation_available:false,assembly_available:false};}
   $('#text-video-allow-short').checked=false;$('#text-video-accept-silent').checked=false;
