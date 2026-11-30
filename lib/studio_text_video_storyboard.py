@@ -156,6 +156,24 @@ def _http_error_detail(error: urllib.error.HTTPError) -> str:
     return str(error)
 
 
+def _decode_json_object(content: object) -> dict:
+    """Accept JSON despite Markdown fences or brief prose from local models."""
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Ollama local devolvió contenido vacío")
+    text = content.lstrip("\ufeff").strip()
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(text):
+        if char != "{":
+            continue
+        try:
+            decoded, _ = decoder.raw_decode(text[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(decoded, dict):
+            return decoded
+    raise ValueError("La respuesta de Ollama no contiene un objeto JSON válido")
+
+
 def propose(original: str, requested_duration: object, requirements: object) -> dict:
     if not isinstance(original, str) or not original.strip() or len(original) > MAX_REQUEST_CHARS or "\\x00" in original:
         raise ValueError(f"El encargo debe contener entre 1 y {MAX_REQUEST_CHARS} caracteres")
@@ -197,7 +215,10 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
                     "user_requirements": existing, "maximum_seconds_per_scene": MAX_CLIP_SECONDS}
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": json.dumps(request_data, ensure_ascii=False)}]
-    options = {"num_ctx": 4096, "num_predict": 2048, "temperature": 0}
+    # Reserve enough context and output room for longer scene arrays.
+    num_predict = min(8192, max(3072, scene_count * 256))
+    num_ctx = min(32768, max(8192, num_predict + 4096, math.ceil(len(original) / 2) + scene_count * 256 + 2048))
+    options = {"num_ctx": num_ctx, "num_predict": num_predict, "temperature": 0}
     method = "ollama_local_json_schema"
     try:
         response = studio.local_request(config["ollama_url"], "/api/chat", {
@@ -230,7 +251,38 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
     if not isinstance(content, str):
         raise ValueError("Ollama local no devolvió contenido para el storyboard")
     try:
-        decoded = json.loads(content)
-    except json.JSONDecodeError as exc:
-        raise ValueError("La respuesta de Ollama no es JSON válido") from exc
+        decoded = _decode_json_object(content)
+    except ValueError:
+        repair_system = (
+            system
+            + "\n\nREINTENTO OBLIGATORIO: la respuesta anterior no se pudo leer como JSON. "
+              "Devuelve solo un objeto JSON válido, sin Markdown, comentarios ni explicación, "
+              "con todas las claves y tipos exactos del esquema. No resumas ni omitas escenas. "
+            + json.dumps(schema, ensure_ascii=False)
+        )
+        repair_options = {**options, "num_ctx": min(32768, max(options["num_ctx"], 8192)),
+                          "num_predict": min(8192, max(options["num_predict"], 4096))}
+        try:
+            response = studio.local_request(config["ollama_url"], "/api/chat", {
+                "model": model, "stream": False, "keep_alive": 0, "format": "json",
+                "options": repair_options,
+                "messages": [{"role": "system", "content": repair_system}, messages[1]],
+            }, timeout=240)
+        except Exception as retry_error:
+            retry_detail = (_http_error_detail(retry_error) if isinstance(retry_error, urllib.error.HTTPError)
+                            else str(retry_error))
+            raise ValueError(
+                f"Ollama devolvió JSON inválido; falló el reintento local en modo JSON: {retry_detail[:500]}"
+            ) from retry_error
+        retry_content = response.get("message", {}).get("content") if isinstance(response, dict) else None
+        try:
+            decoded = _decode_json_object(retry_content)
+        except ValueError as retry_parse_error:
+            finish = response.get("done_reason") if isinstance(response, dict) else None
+            reason = f"; motivo de fin: {finish}" if finish else ""
+            raise ValueError(
+                "Ollama no produjo un objeto JSON válido tras un reintento con más espacio de salida"
+                + reason + ". El texto del encargo se conserva y no se reutiliza ningún storyboard anterior."
+            ) from retry_parse_error
+        method = "ollama_local_json_repair_retry"
     return _validate(decoded, original, requested_duration, existing, model, method)
