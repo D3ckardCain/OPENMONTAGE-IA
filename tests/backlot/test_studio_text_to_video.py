@@ -327,7 +327,7 @@ def test_long_brief_saves_without_blank_scenes_or_short_clip_consent(text_video)
 
 def _storyboard_response(*, clarification=None, quote="atención hospitalaria"):
     role_cycle = ["context", "detail", "action", "reaction", "transition", "closing"]
-    return {
+    result = {
         "duration_seconds": 60,
         "scenes": [{
             "duration_seconds": 5,
@@ -335,6 +335,11 @@ def _storyboard_response(*, clarification=None, quote="atención hospitalaria"):
             "source_quotes": [quote],
         } for index in range(12)],
     }
+    if clarification:
+        # Simula una respuesta vieja del modelo: ambos campos se ignoran.
+        result["requirements"] = {"moment": "a primera hora"}
+        result["scenes"][0]["clarification"] = clarification
+    return result
 
 
 def _mock_local_storyboard(monkeypatch, *, clarification=None, quote="atención hospitalaria"):
