@@ -878,7 +878,7 @@ async function loadTextVideoProject(pid){
     const receipts=await tryApi(textVideoRoot(pid)+'/scene-batches');
     if(epoch!==state.textToVideo.epoch||pid!==state.pid)return;
     if(Array.isArray(receipts)){
-      const pending=receipts.find(item=>item.state!=='completed');
+      const pending=receipts.find(item=>item.state!=='completed'&&item.state!=='failed');
       if(pending?.request_id){batch=pending.request_id;state.textToVideo.sceneBatchId=batch;state.textToVideo.sceneBatchState=pending.state;try{localStorage.setItem(textVideoBatchKey(pid),batch)}catch{}}
     }
   }
@@ -931,7 +931,12 @@ async function pollTextVideoSceneBatch(pid,batchId,epoch){
     textVideoStatus('Completado · '+Number(result.requested_duration_seconds||0)+' s ensamblados en la línea de tiempo del proyecto.');
     await refreshTextVideoResults(pid,epoch);textVideoControls();return
   }
-  if(result.state==='assembly_required'){
+  if(result.state==='failed'){
+    const failed=rows.find(row=>row.state==='failed');
+    try{localStorage.removeItem(textVideoBatchKey(pid))}catch{}
+    t.sceneBatchId=null;t.sceneBatchState='failed';
+    textVideoStatus((result.error||('Lote fallido'+(failed?' · toma '+failed.index:'')))+' · El recibo anterior se conserva; corrige el problema y crea un lote nuevo.',true);
+  }else if(result.state==='assembly_required'){
     textVideoStatus(result.error||'Los clips están listos; el montaje cambió durante la generación. Revisa el proyecto y ensambla con su revisión actual.',true);
   }else{
     const failed=rows.find(row=>row.state==='failed'||row.state==='uncertain'||row.state==='interrupted');
