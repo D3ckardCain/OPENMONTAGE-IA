@@ -87,6 +87,33 @@ REQUIRED_MODEL_FILES = (
     "models/face-parse-bisent/resnet18-5c106cde.pth",
     "models/face-parse-bisent/s3fd-619a316812.pth",
 )
+
+
+def _resolve_models_root() -> Path:
+    """Find the registered MuseTalk download folder without moving model weights."""
+    configured = os.environ.get("OPENMONTAGE_MUSETALK_MODELS")
+    if configured:
+        return Path(configured)
+
+    candidates = [DEFAULT_MODELS]
+    if os.name == "nt":
+        candidates.extend(
+            Path(value)
+            for value in (
+                r"D:\OPENMONTAJE-IA\DESCARGAS_MODELOS\TMElyralab--MuseTalk",
+                r"D:\OPENMONTAGE-IA\DESCARGAS_MODELOS\TMElyralab--MuseTalk",
+                r"C:\OPENMONTAJE-IA\DESCARGAS_MODELOS\TMElyralab--MuseTalk",
+            )
+        )
+
+    def present_count(root: Path) -> int:
+        return sum((root / relative).is_file() for relative in REQUIRED_MODEL_FILES)
+
+    # Prefer a complete installation; otherwise report the most populated known
+    # folder so the preflight points at the actual missing files.
+    return max(candidates, key=lambda root: (present_count(root) == len(REQUIRED_MODEL_FILES), present_count(root)))
+
+
 REQUIRED_DISTRIBUTIONS = (
     "torch", "torchvision", "diffusers", "transformers", "mmcv", "mmengine",
     "mmdet", "mmpose", "omegaconf", "opencv-python", "librosa",
@@ -280,7 +307,7 @@ class MuseTalkLipSync(BaseTool):
     user_visible_verification = ["Check the generated file contains video and audio streams and review sync quality"]
 
     def _locations(self) -> tuple[Path, Path, Path]:
-        model_dir = Path(os.environ.get("OPENMONTAGE_MUSETALK_MODELS", str(DEFAULT_MODELS)))
+        model_dir = _resolve_models_root()
         source_dir = Path(os.environ.get("OPENMONTAGE_MUSETALK_SOURCE", str(SOURCE_DIR)))
         default_python = _verified_cuda_runtime_python() or RUNTIME_PYTHON
         python = Path(os.environ.get("OPENMONTAGE_MUSETALK_PYTHON", str(default_python)))
