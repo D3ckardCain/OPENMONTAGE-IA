@@ -216,7 +216,9 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
         "Interpreta el encargo completo como una instrucción editorial, no como un formulario de campos. "
         "Propón visualmente las escenas que mejor representen lo pedido. No pidas aclaraciones ni devuelvas preguntas. "
         "Si falta un dato específico, omítelo o usa una representación visual genérica coherente con el encargo; no inventes nombres, cifras, hechos, medicamentos, dosis ni afirmaciones clínicas. "
-        "Escribe para cada escena una indicación visual concreta y natural que transforme el encargo en imágenes filmables. "
+        "Escribe para cada escena solo una indicación visual concreta y filmable; el audio y el diálogo se gestionan por una cadena separada y nunca se dibujan. "
+        "No incluyas palabras como Audio, diálogo literal, voz, labios sincronizados, subtítulos, letras, carteles, logotipos, postales o collages en la descripción visual. "
+        "Para una persona hablando, describe un plano medio con rostro de tamaño natural, persona centrada, fondo simple y encuadre idéntico entre escenas; nunca un primer plano de la boca. "
         "No copies simplemente una cita ni exijas que el usuario complete campos. "
         "Sugiere orden y roles de plano; la propuesta es editable y nunca ejecuta el generador. "
         "Reparte toda la duración entre escenas, cada una dentro del máximo técnico por solicitud Wan. " + duration_note

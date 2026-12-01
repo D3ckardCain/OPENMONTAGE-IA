@@ -448,7 +448,8 @@ def test_local_storyboard_can_feed_internal_serial_batch_and_assembly(text_video
         time.sleep(.01)
     assert receipt.json()["state"] == "completed"
     assert len(started) == 12 and all(item[2] is True for item in started)
-    assert all(original in item[1]["prompt"] for item in started)
+    assert all(original not in item[1]["prompt"] for item in started)
+    assert all("sin texto" in item[1]["prompt"] for item in started)
     assert len(assembled) == 1 and len(assembled[0][1]) == 12
     assert sum(item["duration_seconds"] for item in assembled[0][1]) == 60
     assert FakeComfyUIVideo.calls == 0
@@ -645,7 +646,8 @@ def test_explicit_scene_batch_generates_serially_and_assembles_once(text_video, 
     assert result.json()["timeline"]["edit"]["revision"] == 1
     assert [item[2] for item in starts] == [True, True]
     assert all(item[1]["allow_single_short_clip"] is False for item in starts)
-    assert all(original in item[1]["prompt"] for item in starts)
+    assert all(original not in item[1]["prompt"] for item in starts)
+    assert all("sin texto" in item[1]["prompt"] for item in starts)
     assert scenes[0]["description"] in starts[0][1]["prompt"]
     assert scenes[1]["description"] in starts[1][1]["prompt"]
     assert len(assembled) == 1 and assembled[0][2:] == (0, batch_id)

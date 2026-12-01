@@ -242,15 +242,24 @@ def status(pid: str, batch_id: str) -> dict:
 
 
 def _prompt(brief: dict, scene: dict) -> str:
-    parts = [brief["original_request"].strip(), f"Toma {scene['index']}: {scene['description']}"]
-    for label, key in (("Protagonista", "protagonist"), ("Acción", "action"), ("Lugar", "place"),
-                       ("Momento", "moment"), ("Apariencia", "appearance"),
-                       ("Personajes secundarios", "secondary_characters")):
-        value = brief.get("requirements", {}).get(key, "").strip()
+    # Wan T2V solo recibe instrucciones visuales. El encargo original puede
+    # incluir diálogo/audio y no debe convertirse en texto, carteles o bocas.
+    parts = [
+        "Vídeo cinematográfico fotorrealista vertical 9:16. Plano medio estable, "
+        "persona encuadrada de cintura/pecho hacia arriba y centrada, rostro de "
+        "tamaño natural, misma persona, ropa, iluminación y fondo de estudio en "
+        "todas las escenas. Mantener composición y distancia de cámara; sin "
+        "primerísimos planos, sin bocas exageradas, sin texto, letras, subtítulos, "
+        "carteles, logotipos, postales, collage ni pantalla dividida. "
+        "Representar solo la acción visual descrita.",
+        f"Escena {scene['index']}: {scene['description']}",
+    ]
+    requirements = brief.get("requirements", {})
+    for label, key in (("Persona", "protagonist"), ("Acción", "action"),
+                       ("Lugar", "place"), ("Apariencia", "appearance")):
+        value = requirements.get(key, "").strip()
         if value:
             parts.append(f"{label}: {value}")
-    if scene.get("answer"):
-        parts.append("Aclaración confirmada por el usuario: " + scene["answer"])
     prompt = "\n".join(parts)
     if len(prompt) > clips.MAX_PROMPT_CHARS:
         raise ValueError(f"La escena {scene['index']} supera el límite de prompt de Wan")
