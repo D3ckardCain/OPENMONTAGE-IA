@@ -426,6 +426,8 @@ class MuseTalkLipSync(BaseTool):
             env = os.environ.copy()
             old_pythonpath = env.get("PYTHONPATH", "")
             env["PYTHONPATH"] = str(source) + (os.pathsep + old_pythonpath if old_pythonpath else "")
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["PYTHONUTF8"] = "1"
             ffmpeg = report["ffmpeg"]
             args = [
                 str(python), "-m", "scripts.inference",
@@ -443,6 +445,7 @@ class MuseTalkLipSync(BaseTool):
             _ensure_upstream_model_layout(source, models)
             completed = subprocess.run(
                 args, cwd=source, env=env, capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
                 timeout=int(inputs.get("timeout_seconds", 1800)), check=False,
             )
             stdout_tail = (completed.stdout or "").replace("\r", "\n").strip()[-420:]
