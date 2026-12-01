@@ -445,12 +445,32 @@ class MuseTalkLipSync(BaseTool):
                 args, cwd=source, env=env, capture_output=True, text=True,
                 timeout=int(inputs.get("timeout_seconds", 1800)), check=False,
             )
+            output_log = "\\n".join(
+                part.strip() for part in (completed.stdout or "", completed.stderr or "") if part.strip()
+            )
             if completed.returncode:
-                detail = (completed.stderr or completed.stdout)[-3000:]
+                detail = output_log[-2400:] or "MuseTalk no devolvió detalles del error"
                 return ToolResult(success=False, error=f"MuseTalk terminó con código {completed.returncode}: {detail}")
             generated = result_dir / "v15" / "musetalk-result.mp4"
             if not generated.is_file() or generated.stat().st_size <= 0:
-                return ToolResult(success=False, error="MuseTalk no produjo el MP4 esperado en su carpeta temporal")
+                candidates = [
+                    path for path in result_dir.rglob("*.mp4")
+                    if path.is_file() and path.stat().st_size > 0
+                    and not path.name.startswith("temp_")
+                    and not path.name.endswith("_concat.mp4")
+                ]
+                if len(candidates) == 1:
+                    generated = candidates[0]
+                else:
+                    found = ", ".join(str(path.relative_to(result_dir)) for path in candidates) or "ninguno"
+                    detail = output_log[-650:] or "MuseTalk terminó sin escribir mensajes"
+                    return ToolResult(
+                        success=False,
+                        error=(
+                            "MuseTalk no produjo el MP4 final. "
+                            f"MP4 finales encontrados: {found}. Diagnóstico: {detail}"
+                        ),
+                    )
             probe = subprocess.run(
                 [report["ffprobe"], "-v", "error", "-show_streams", "-show_format", "-of", "json", str(generated)],
                 capture_output=True, text=True, timeout=30, check=True,
