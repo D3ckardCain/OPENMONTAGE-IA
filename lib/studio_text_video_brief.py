@@ -182,3 +182,13 @@ def validate_generation(pid: str, data: dict, *, scene_batch: bool = False) -> N
         plan = brief.get("technical_plan", {})
         if not (scene_batch and plan.get("scene_generation_available") and plan.get("assembly_available")):
             raise ValueError("La duración supera un clip Wan; analiza y genera el plan completo de escenas")
+    # Wan T2V produces silent footage. Until a local voice + lip-sync chain
+    # is connected, never spend GPU or mark a spoken-video request as complete.
+    speech_request = brief.get("original_request", "").casefold()
+    speech_terms = ("audio:", "voz", "hablar", "hablando", "diálogo", "dialogo",
+                    "sincroniz", "lip sync", "lipsync", "spoken dialogue", "talking", "speaks")
+    if any(term in speech_request for term in speech_terms):
+        raise ValueError(
+            "Este encargo pide voz o diálogo, pero Wan T2V solo genera video mudo y "
+            "la sincronización local de labios aún no está conectada. No se inició la generación."
+        )
