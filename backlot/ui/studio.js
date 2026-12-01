@@ -648,6 +648,7 @@ function textVideoBriefPayloadEqual(saved,payload){
   const cleanScene=scene=>({
     duration_seconds:Number(scene.duration_seconds),
     description:String(scene.description||'').trim(),
+    dialogue_text:String(scene.dialogue_text||'').trim(),
     shot_role:scene.shot_role||'',
     source_quotes:Array.isArray(scene.source_quotes)?scene.source_quotes:[],
     question:'',answer:'',question_required:false,question_reason:''

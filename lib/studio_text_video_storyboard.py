@@ -241,7 +241,7 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
         "Extrae también texto marcado como Audio: «...» aunque no forme parte de la acción visual. "
         "No incluyas Audio, diálogo, voz, sincronización, letras, subtítulos, carteles, logos, postales ni collages dentro de la descripción visual. "
         "Para una persona hablando, describe un plano medio con rostro de tamaño natural, persona centrada, fondo simple y encuadre idéntico entre escenas; nunca un primer plano de la boca. "
-        "No copies simplemente una cita ni exijas que el usuario complete campos. "
+        "La regla de copiar citas solo aplica a la descripción visual; dialogue_text debe conservar literalmente el texto hablado. "
         "Sugiere orden y roles de plano; la propuesta es editable y nunca ejecuta el generador. "
         "Reparte toda la duración entre escenas, cada una dentro del máximo técnico por solicitud Wan. " + duration_note
     )
