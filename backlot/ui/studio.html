@@ -96,21 +96,12 @@
             <textarea id="text-to-video-prompt" maxlength="12000" rows="4" placeholder="Escribe o dicta lo que quieres crear. No tienes que completar campos separados." required disabled></textarea>
             <span id="text-video-dictation-status" class="text-video-dictation-status" role="status" aria-live="polite">Dictado local con Faster-Whisper; el audio permanece en este equipo.</span>
             <div id="text-video-brief-plan" class="inline-note" role="status" aria-live="polite"></div>
-            <div class="text-video-storyboard-actions"><button id="text-video-storyboard-generate" class="quiet-button" type="button" aria-label="Analizar y proponer storyboard local" disabled>Analizar encargo</button><span id="text-video-storyboard-status" role="status" aria-live="polite">El análisis local propondrá las escenas; guardar no genera.</span></div>
+            <div class="text-video-storyboard-actions"><button id="text-video-storyboard-generate" class="quiet-button" type="button" aria-label="Analizar y proponer storyboard local" disabled>Analizar encargo</button><span id="text-video-storyboard-status" role="status" aria-live="polite">Analiza el texto, revisa la propuesta y pulsa Crear cuando te convenza.</span></div>
             <details id="text-video-scenes-details" class="text-video-scenes-details" hidden>
               <summary id="text-video-scenes-summary">Aclaraciones del análisis</summary>
               <div id="text-video-scenes" class="text-video-scenes"></div>
             </details>
-            <div id="text-video-plan-review-label" class="text-video-plan-review" hidden>
-              <label><input id="text-video-plan-approved" type="checkbox" disabled> Revisé y apruebo estas escenas para generar el vídeo.</label>
-              <small id="text-video-plan-review-help">Guarda primero el plan completo; todavía no se iniciará ninguna generación.</small>
-            </div>
-            <div id="text-video-consents" class="text-video-consents" hidden>
-              <label id="text-video-allow-short-label"><input id="text-video-allow-short" type="checkbox" disabled> Acepto generar un solo clip corto aunque no cumpla la duración solicitada.</label>
-              <label id="text-video-accept-silent-label"><input id="text-video-accept-silent" type="checkbox" disabled> Entiendo que Wan entregará vídeo mudo; añadir sonido local es otra etapa.</label>
-            </div>
-            <button id="text-video-brief-save" class="quiet-button" type="button" disabled>Guardar encargo y plan</button>
-            <div class="text-to-video-actions"><span id="text-to-video-status" class="text-to-video-status" role="status" aria-live="polite">Selecciona un proyecto para comprobar el flujo local.</span><div class="text-to-video-buttons"><button id="text-to-video-check" class="quiet-button" type="button" disabled>Consultar estado</button><button id="text-video-batch-assemble" class="quiet-button" type="button" hidden disabled>Ensamblar tramos listos</button><button id="text-to-video-submit" class="primary-button" type="submit" disabled>Generar en este proyecto</button></div></div>
+            <div class="text-to-video-actions"><span id="text-to-video-status" class="text-to-video-status" role="status" aria-live="polite">Selecciona un proyecto para comprobar el flujo local.</span><div class="text-to-video-buttons"><button id="text-to-video-check" class="quiet-button" type="button" disabled>Consultar estado</button><button id="text-video-batch-assemble" class="quiet-button" type="button" hidden disabled>Ensamblar tramos listos</button><button id="text-to-video-submit" class="primary-button" type="submit" disabled>Crear vídeo</button></div></div>
           </form>
           <div id="text-to-video-results" class="text-to-video-results" aria-live="polite"></div>
         </section>

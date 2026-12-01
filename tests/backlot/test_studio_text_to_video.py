@@ -573,18 +573,16 @@ def test_storyboard_autodetects_exact_installed_gemma4_tag_without_changing_agen
     assert FakeComfyUIVideo.calls == 0
 
 
-def test_long_or_silent_generation_consents_are_independent(text_video, monkeypatch):
+def test_long_duration_never_falls_back_to_short_and_sound_never_needs_acknowledgement(text_video, monkeypatch):
     client, pid, _ = text_video
     saved = client.put(f"/api/studio/editor/{pid}/text-to-video/brief", json={
-        "original_request": "A short test prompt", "requested_duration_seconds": 60,
+        "original_request": "A 60 second video with spoken dialogue", "requested_duration_seconds": 60,
         "requirements": {"sound": "Música suave"},
     })
     assert saved.status_code == 200
     monkeypatch.setattr(jobs, "_preflight", lambda tool: (_ for _ in ()).throw(AssertionError("preflight must not run")))
-    short_unaccepted = post(client, pid, allow_single_short_clip=False, accept_silent_output=True)
-    assert short_unaccepted.status_code == 400 and "clip corto" in short_unaccepted.json()["detail"]
-    silent_unaccepted = post(client, pid, allow_single_short_clip=True, accept_silent_output=False)
-    assert silent_unaccepted.status_code == 400 and "vídeo mudo" in silent_unaccepted.json()["detail"]
+    response = post(client, pid, allow_single_short_clip=True, accept_silent_output=False)
+    assert response.status_code == 400 and "plan completo de escenas" in response.json()["detail"]
     assert FakeComfyUIVideo.calls == 0
 
 
@@ -609,7 +607,7 @@ def test_explicit_scene_batch_generates_serially_and_assembles_once(text_video, 
 
     # The short-clip acknowledgement still cannot authorize a long request.
     blocked = post(client, pid, request_id="c" * 32, allow_single_short_clip=False)
-    assert blocked.status_code == 400 and "escenas completas" in blocked.json()["detail"]
+    assert blocked.status_code == 400 and "plan completo de escenas" in blocked.json()["detail"]
 
     starts = []
     assembled = []
@@ -752,3 +750,16 @@ def test_studio_ui_keeps_project_scoped_text_to_video_contract():
     assert "function textVideoProgressLabel(result)" in source
     assert "result.elapsed_seconds" in source
     assert "progress.max>0" in source
+
+
+
+def test_text_video_flow_has_no_consent_checkboxes_and_preview_preserves_ratio():
+    root = Path(__file__).parents[2] / "backlot" / "ui"
+    html = (root / "studio.html").read_text(encoding="utf-8")
+    script = (root / "studio.js").read_text(encoding="utf-8")
+    css = (root / "studio.css").read_text(encoding="utf-8")
+    assert "Crear vídeo" in html
+    assert "text-video-plan-approved" not in html + script
+    assert "text-video-allow-short" not in html + script
+    assert "text-video-accept-silent" not in html + script
+    assert "object-fit:contain" in css

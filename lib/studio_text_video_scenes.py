@@ -57,18 +57,18 @@ def _safe_public(record: dict) -> dict:
 
 
 def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
-    if not isinstance(data, dict) or set(data) != {
-        "request_id", "scenes", "expected_revision", "accept_silent_output"
-    }:
-        raise ValueError("El lote requiere request_id, escenas explícitas, revisión y confirmación de vídeo mudo")
+    allowed = {"request_id", "scenes", "expected_revision", "accept_silent_output"}
+    required = {"request_id", "scenes", "expected_revision"}
+    if not isinstance(data, dict) or set(data) - allowed or not required <= set(data):
+        raise ValueError("El lote requiere request_id, escenas explícitas y revisión del montaje")
+    if "accept_silent_output" in data and type(data["accept_silent_output"]) is not bool:
+        raise ValueError("El campo heredado accept_silent_output debe ser booleano")
     batch_id = data["request_id"]
     if not isinstance(batch_id, str) or not ID_RE.fullmatch(batch_id):
         raise ValueError("request_id debe ser un UUID hexadecimal de 32 caracteres")
     revision = data["expected_revision"]
     if type(revision) is not int or revision < 0:
         raise ValueError("La revisión del montaje debe ser un entero no negativo")
-    if type(data["accept_silent_output"]) is not bool:
-        raise ValueError("La confirmación de vídeo mudo debe ser booleana")
     brief = get_brief(pid)
     target = brief.get("requested_duration_seconds")
     if target is None or target <= MAX_CLIP_SECONDS:
@@ -127,8 +127,6 @@ def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
                 submitted.get("question_reason", "") != persisted.get("question_reason", "")):
             raise ValueError(f"Escena {index}: guarda el plan antes de generar")
         _prompt(brief, submitted)
-    if brief.get("requirements", {}).get("sound", "").strip() and not data["accept_silent_output"]:
-        raise ValueError("Wan entrega vídeo mudo; confirma por separado esta salida sin audio")
     return brief, scenes
 
 
@@ -169,7 +167,6 @@ def create(pid: str, data: dict) -> dict:
         "original_request": brief["original_request"],
         "requested_duration_seconds": brief["requested_duration_seconds"],
         "requirements": brief.get("requirements", {}),
-        "accept_silent_output": data["accept_silent_output"],
         "scenes": [{k: scene.get(k) for k in ("duration_seconds", "description", "question", "answer",
                                                 "question_required", "shot_role", "source_quotes", "question_reason")} for scene in scenes],
     }, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
@@ -207,7 +204,7 @@ def create(pid: str, data: dict) -> dict:
             "state": "queued", "created_at": studio.now(),
             "requested_duration_seconds": brief["requested_duration_seconds"],
             "expected_revision": data["expected_revision"],
-            "accept_silent_output": data["accept_silent_output"],
+            "accept_silent_output": data.get("accept_silent_output", False),
             "scenes": scenes, "timeline": None,
         }
         studio.save_json(record_path, record)

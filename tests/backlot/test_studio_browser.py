@@ -1557,7 +1557,7 @@ def test_wan_text_to_video_draft_stays_editable_until_backend_identity_matches(s
         page.goto(staged_backlot_server+'/studio?project='+pid+'#video')
         expect(page.locator('#mode-text-to-video')).to_be_enabled()
         expect(page.locator('#text-to-video-prompt')).to_be_enabled()
-        expect(page.locator('#text-video-brief-save')).to_be_enabled()
+        expect(page.locator('#text-video-brief-save')).to_have_count(0)
         expect(page.locator('#text-to-video-submit')).to_be_disabled()
         expect(page.locator('#text-to-video-status')).to_contain_text('necesita activación')
         assert preflight==[]
@@ -1863,7 +1863,7 @@ def test_t2v_availability_identity_and_saved_receipt_recovery(staged_backlot_ser
         mode = page.locator("#mode-text-to-video")
         expect(mode).to_be_enabled()
         expect(page.locator("#text-to-video-prompt")).to_be_enabled()
-        expect(page.locator("#text-video-brief-save")).to_be_enabled()
+        expect(page.locator("#text-video-brief-save")).to_have_count(0)
         expect(page.locator("#text-to-video-submit")).to_be_disabled()
         expect(page.locator("#text-to-video-status")).to_contain_text("activación")
         expect(page.locator("#backend-warning")).to_be_visible()
@@ -2088,8 +2088,9 @@ def test_long_wan_ui_analyzes_prompt_without_requirement_questions(staged_backlo
         expect(rows).to_have_count(0)
         expect(page.locator("#text-video-duration")).to_have_count(0)
         expect(page.locator("#text-video-protagonist")).to_have_count(0)
-        expect(page.locator("#text-video-allow-short")).not_to_be_checked()
-        expect(page.locator("#text-video-accept-silent")).not_to_be_checked()
+        expect(page.locator("#text-video-plan-approved")).to_have_count(0)
+        expect(page.locator("#text-video-allow-short")).to_have_count(0)
+        expect(page.locator("#text-video-accept-silent")).to_have_count(0)
         analyze = page.locator("#text-video-storyboard-generate")
         expect(analyze).to_be_enabled()
         analyze.click()
@@ -2105,20 +2106,15 @@ def test_long_wan_ui_analyzes_prompt_without_requirement_questions(staged_backlo
         expect(page.locator("#text-video-scenes .text-video-scene textarea")).to_have_count(0)
         expect(rows.locator("input[data-scene-field=answer]")).to_have_count(0)
         submit = page.locator("#text-to-video-submit")
-        expect(submit).to_have_text("Generar escenas y ensamblar")
-        expect(submit).to_be_disabled()
-        page.locator("#text-video-brief-save").click()
-        expect(page.locator("#text-video-plan-approved")).to_be_enabled()
-        page.locator("#text-video-plan-approved").check()
+        expect(submit).to_have_text("Crear vídeo")
         expect(submit).to_be_enabled()
-        expect(page.locator("#text-video-allow-short")).not_to_be_checked()
         submit.click()
         expect(page.locator("#text-to-video-status")).to_contain_text("Completado", timeout=5000)
         assert calls == ["save", "batch"]
         assert len(batch_posts) == 1
         body = batch_posts[0]
         assert body["expected_revision"] == 0
-        assert body["accept_silent_output"] is False
+        assert "accept_silent_output" not in body
         assert [scene["description"] for scene in body["scenes"]] == [
             "Plano general que muestra el entorno y la acción principal descritos en el encargo.",
             "Plano final que resume visualmente el propósito del encargo."]

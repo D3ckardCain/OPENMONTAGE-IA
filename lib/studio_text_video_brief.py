@@ -175,18 +175,10 @@ def save_brief(pid: str, data: dict) -> dict:
     return brief
 
 def validate_generation(pid: str, data: dict, *, scene_batch: bool = False) -> None:
-    """Keep clip-length and silent-output acknowledgements independent."""
-    if type(data.get("allow_single_short_clip", False)) is not bool:
-        raise ValueError("La confirmación de clip corto debe ser booleana")
-    if type(data.get("accept_silent_output", False)) is not bool:
-        raise ValueError("La confirmación de vídeo mudo debe ser booleana")
+    """Validate requested duration without requiring consent checkboxes."""
     brief = get_brief(pid)
     duration = brief.get("requested_duration_seconds")
-    if duration is not None and duration > MAX_CLIP_SECONDS and not data.get("allow_single_short_clip", False):
+    if duration is not None and duration > MAX_CLIP_SECONDS:
         plan = brief.get("technical_plan", {})
-        if scene_batch and plan.get("scene_generation_available") and plan.get("assembly_available"):
-            pass
-        else:
-            raise ValueError("La solicitud individual solo devuelve un clip corto de hasta 5.0625 s; guarda el encargo, prepara escenas completas para ensamblar o acepta explícitamente un único clip corto")
-    if brief.get("requirements", {}).get("sound", "").strip() and not data.get("accept_silent_output", False):
-        raise ValueError("Wan entrega vídeo mudo; confirma por separado si quieres continuar sin audio")
+        if not (scene_batch and plan.get("scene_generation_available") and plan.get("assembly_available")):
+            raise ValueError("La duración supera un clip Wan; analiza y genera el plan completo de escenas")
