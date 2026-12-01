@@ -144,12 +144,24 @@ def _ensure_upstream_model_layout(source_dir: Path, model_dir: Path) -> None:
         if source_models.exists() or source_models.is_symlink():
             raise FileExistsError(f"La ruta de montaje MuseTalk ya existe y no es una carpeta válida: {source_models}")
         if os.name == "nt":
-            command = f'mklink /J "{source_models}" "{model_files}"'
+            env = os.environ.copy()
+            env["OPENMONTAGE_MUSETALK_LINK_PATH"] = str(source_models)
+            env["OPENMONTAGE_MUSETALK_TARGET_PATH"] = str(model_files)
+            command = (
+                "$ErrorActionPreference = 'Stop'; "
+                'New-Item -ItemType Junction '
+                '-Path "$env:OPENMONTAGE_MUSETALK_LINK_PATH" '
+                '-Target "$env:OPENMONTAGE_MUSETALK_TARGET_PATH" | Out-Null'
+            )
             result = subprocess.run(
-                ["cmd.exe", "/d", "/c", command], capture_output=True, text=True, check=False,
+                [
+                    "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
+                    "-ExecutionPolicy", "Bypass", "-Command", command,
+                ],
+                env=env, capture_output=True, text=True, check=False,
             )
             if result.returncode != 0 or not (source_models / "dwpose/dw-ll_ucoco_384.pth").is_file():
-                detail = (result.stderr or result.stdout or "mklink no confirmó la unión").strip()
+                detail = (result.stderr or result.stdout or "PowerShell no confirmó la unión").strip()
                 raise OSError(f"No se pudo enlazar la carpeta de modelos MuseTalk: {detail}")
         else:
             source_models.symlink_to(model_files, target_is_directory=True)
