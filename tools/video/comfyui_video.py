@@ -308,6 +308,12 @@ class ComfyUIVideo(BaseTool):
         ``progress`` event per sampling step, which would otherwise flood
         stdout on fast GPUs.
         """
+        callback = getattr(self, "_status_callback", None)
+        if callable(callback):
+            try:
+                callback(data)
+            except Exception:
+                pass  # Status reporting must not interrupt the ComfyUI job.
         now = time.monotonic()
         if now - self._last_progress_log < 10:
             return
@@ -607,7 +613,8 @@ class ComfyUIVideo(BaseTool):
         height = inputs.get("height", 480)
         num_frames = inputs.get("num_frames", 81)
 
-        workflow = ComfyUIClient.load_workflow(_WORKFLOWS / "wan22-t2v-4step.json")
+        workflow_path = inputs.get("wan_workflow_path") or (_WORKFLOWS / "wan22-t2v-4step.json")
+        workflow = ComfyUIClient.load_workflow(Path(workflow_path))
         workflow = ComfyUIClient.patch_workflow(
             workflow,
             {

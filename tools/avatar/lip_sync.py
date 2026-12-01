@@ -32,6 +32,14 @@ MODEL_CHECKPOINTS = {
     "wav2lip_gan": "wav2lip_gan.pth",
 }
 
+WAV2LIP_LICENSE_NOTICE = (
+    "El repositorio y los pesos abiertos oficiales de Wav2Lip son únicamente para "
+    "uso personal, académico/investigación y no comercial. Para uso comercial "
+    "se necesita una licencia válida de los titulares. La aplicación no puede "
+    "validar legalmente un contrato; solo acepta una ruta y una atestación de "
+    "revisión administrativa configurada fuera de la petición."
+)
+
 
 class LipSync(BaseTool):
     name = "lip_sync"
@@ -58,10 +66,15 @@ class LipSync(BaseTool):
         "audio_video_alignment",
         "dubbing_support",
     ]
+    supports = {
+        "license": "personal_research_noncommercial_only_without_separate_license",
+        "commercial_use_default": "blocked",
+        "verified_weights_in_inventory": False,
+    }
 
     input_schema = {
         "type": "object",
-        "required": ["video_path", "audio_path"],
+        "required": ["video_path", "audio_path", "usage_type"],
         "properties": {
             "video_path": {
                 "type": "string",
@@ -94,6 +107,15 @@ class LipSync(BaseTool):
                 "default": 1,
                 "description": "Downscale factor for faster processing",
             },
+            "usage_type": {
+                "type": "string",
+                "enum": ["personal_research_noncommercial", "commercial"],
+                "description": "Obligatorio para aplicar el límite de licencia oficial de Wav2Lip",
+            },
+            "commercial_license_path": {
+                "type": "string",
+                "description": "Documento de licencia comercial, junto con la atestación de revisión administrativa",
+            },
         },
     }
 
@@ -108,20 +130,13 @@ class LipSync(BaseTool):
     ]
 
     def get_status(self) -> ToolStatus:
-        """Check Wav2Lip availability via env var or Python import."""
-        # Check WAV2LIP_PATH environment variable
-        wav2lip_path = os.environ.get("WAV2LIP_PATH")
-        if wav2lip_path and Path(wav2lip_path).is_dir():
-            return ToolStatus.AVAILABLE
-
-        # Fallback: try importing wav2lip as a Python package
-        try:
-            import wav2lip  # noqa: F401
-            return ToolStatus.AVAILABLE
-        except ImportError:
-            pass
-
-        return ToolStatus.UNAVAILABLE
+        """Require both the inference source and at least one actual checkpoint."""
+        directory = self._resolve_wav2lip_dir()
+        if directory is None or not (directory / "inference.py").is_file():
+            return ToolStatus.UNAVAILABLE
+        if not any((directory / "checkpoints" / checkpoint).is_file() for checkpoint in MODEL_CHECKPOINTS.values()):
+            return ToolStatus.UNAVAILABLE
+        return ToolStatus.AVAILABLE
 
     def estimate_cost(self, inputs: dict[str, Any]) -> float:
         return 0.0  # local GPU, free
@@ -144,10 +159,23 @@ class LipSync(BaseTool):
         return None
 
     def execute(self, inputs: dict[str, Any]) -> ToolResult:
+        usage_type = inputs.get("usage_type")
+        if usage_type not in {"personal_research_noncommercial", "commercial"}:
+            return ToolResult(success=False, error="Indica usage_type explícitamente. " + WAV2LIP_LICENSE_NOTICE)
+        if usage_type == "commercial":
+            reviewed = os.environ.get("WAV2LIP_COMMERCIAL_LICENSE_REVIEWED") == "1"
+            license_path = Path(str(inputs.get("commercial_license_path") or os.environ.get("WAV2LIP_COMMERCIAL_LICENSE_PATH", "")))
+            if not reviewed or not license_path.is_file() or license_path.stat().st_size <= 0:
+                return ToolResult(
+                    success=False,
+                    error=("Wav2Lip comercial bloqueado: no hay documento de licencia y atestación administrativa "
+                           "de revisión disponibles. " + WAV2LIP_LICENSE_NOTICE),
+                )
         if self.get_status() != ToolStatus.AVAILABLE:
             return ToolResult(
                 success=False,
-                error="Wav2Lip not available. " + self.install_instructions,
+                error="Wav2Lip no está disponible: falta su script de inferencia o al menos uno de sus pesos. "
+                      + WAV2LIP_LICENSE_NOTICE,
             )
 
         video_path = Path(inputs["video_path"])
@@ -164,6 +192,8 @@ class LipSync(BaseTool):
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         model_variant = inputs.get("model", "wav2lip")
+        if model_variant not in MODEL_CHECKPOINTS:
+            return ToolResult(success=False, error=f"Variante Wav2Lip desconocida: {model_variant}")
         face_padding = inputs.get("face_padding", [0, 10, 0, 0])
         resize_factor = inputs.get("resize_factor", 1)
 

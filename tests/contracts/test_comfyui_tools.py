@@ -357,6 +357,26 @@ class TestClientHelpers:
         assert excinfo.value.prompt_id == "prompt-timeout-1"
         assert "prompt-timeout-1" in str(excinfo.value)
 
+    def test_poll_reports_queue_and_execution_events_without_inventing_percent(self, monkeypatch):
+        from tools._comfyui.client import ComfyUIClient
+
+        client = ComfyUIClient("http://comfy.test")
+        history = iter((None, {"outputs": {"9": {}}}))
+        monkeypatch.setattr(client, "_history_entry", lambda prompt_id: next(history))
+        queue_response = type("R", (), {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: {"queue_running": [], "queue_pending": [[0, "p1"]]},
+        })()
+        monkeypatch.setattr("tools._comfyui.client.requests.get", lambda *a, **k: queue_response)
+        monkeypatch.setattr("tools._comfyui.client.time.sleep", lambda seconds: None)
+        events = []
+        entry = client.poll("p1", timeout=1, interval=0, on_progress=events.append)
+        assert entry == {"outputs": {"9": {}}}
+        assert events == [
+            {"event": "queued", "position": 0, "prompt_id": "p1"},
+            {"event": "execution_complete", "prompt_id": "p1"},
+        ]
+
     def test_generate_resume_prompt_id_skips_resubmit(self, monkeypatch, tmp_path):
         from tools._comfyui.client import ComfyUIClient
         import sys
@@ -614,7 +634,10 @@ class TestWebsocketWait:
         entry = client.wait_ws("p1", timeout=5, on_progress=progress_events.append)
 
         assert entry == {"outputs": {"9": {}}}
-        assert progress_events == [{"value": 2, "max": 20, "prompt_id": "p1"}]
+        assert progress_events == [
+            {"value": 2, "max": 20, "prompt_id": "p1"},
+            {"node": None, "prompt_id": "p1", "event": "execution_complete"},
+        ]
 
     def test_wait_ws_execution_error_raises_with_prompt_id(self, monkeypatch):
         from tools._comfyui.client import ComfyUIClient, ComfyUIError

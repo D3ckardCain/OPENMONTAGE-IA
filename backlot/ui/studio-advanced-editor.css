@@ -1,0 +1,18 @@
+#module-editor-advanced { overflow: hidden; }
+#module-editor-advanced .editor-menu { flex: none; margin: 0 0 8px; }
+#module-editor-advanced .editor-shell {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+#module-editor-advanced .editor-grid { min-width: 0; min-height: 0; }
+#module-editor-advanced .editor-toolbar { flex: none; }
+@media (max-width: 760px) {
+  #module-editor-advanced { overflow: auto; }
+  #module-editor-advanced .editor-shell { flex: none; min-height: 760px; }
+}

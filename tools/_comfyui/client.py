@@ -202,13 +202,33 @@ class ComfyUIClient:
         *,
         timeout: int = 600,
         interval: int = 5,
+        on_progress: Callable[[dict], None] | None = None,
     ) -> dict:
         """Block until *prompt_id* finishes.  Returns the history entry."""
         deadline = time.time() + timeout
         while time.time() < deadline:
             entry = self._history_entry(prompt_id)
             if entry is not None:
+                if on_progress:
+                    on_progress({"event": "execution_complete", "prompt_id": prompt_id})
                 return entry
+            if on_progress:
+                try:
+                    response = requests.get(f"{self.server_url}/queue", timeout=5)
+                    response.raise_for_status()
+                    queue = response.json()
+                    running = queue.get("queue_running", [])
+                    pending = queue.get("queue_pending", [])
+                    if any(isinstance(item, (list, tuple)) and len(item) > 1 and item[1] == prompt_id for item in running):
+                        on_progress({"event": "executing", "prompt_id": prompt_id})
+                    else:
+                        position = next((index for index, item in enumerate(pending)
+                                         if isinstance(item, (list, tuple)) and len(item) > 1 and item[1] == prompt_id), None)
+                        if position is not None:
+                            on_progress({"event": "queued", "position": position, "prompt_id": prompt_id})
+                except Exception:
+                    # Queue inspection is optional; history remains authoritative.
+                    pass
             time.sleep(interval)
         raise ComfyUIError(
             f"Prompt {prompt_id} did not complete within {timeout}s. "
@@ -274,6 +294,8 @@ class ComfyUIClient:
         # job may already have finished between submit() and this wait call.
         entry = self._history_entry_if_reachable(prompt_id)
         if entry is not None:
+            if on_progress:
+                on_progress({"event": "execution_complete", "prompt_id": prompt_id})
             return entry
 
         ws_url = self.server_url.replace("http://", "ws://", 1).replace(
@@ -298,6 +320,8 @@ class ComfyUIClient:
                 except websocket.WebSocketTimeoutException:
                     entry = self._history_entry_if_reachable(prompt_id)
                     if entry is not None:
+                        if on_progress:
+                            on_progress({"event": "execution_complete", "prompt_id": prompt_id})
                         return entry
                     continue
                 if not isinstance(raw, str):
@@ -316,14 +340,20 @@ class ComfyUIClient:
                 elif msg_type == "execution_error":
                     raise ComfyUIError(f"Execution error: {data}", prompt_id=prompt_id)
                 elif msg_type == "executing" and data.get("node") is None:
+                    if on_progress:
+                        on_progress({**data, "event": "execution_complete"})
                     finished = True
                     break
+                elif msg_type == "executing" and on_progress:
+                    on_progress({**data, "event": "executing"})
         finally:
             conn.close()
 
         if not finished:
             entry = self._history_entry_if_reachable(prompt_id)
             if entry is not None:
+                if on_progress:
+                    on_progress({"event": "execution_complete", "prompt_id": prompt_id})
                 return entry
             raise ComfyUIError(
                 f"Prompt {prompt_id} did not complete within {timeout}s "
@@ -366,7 +396,7 @@ class ComfyUIClient:
             raise
         except Exception:
             remaining = max(timeout - (time.time() - started), 0)
-            return self.poll(prompt_id, timeout=remaining, interval=interval)
+            return self.poll(prompt_id, timeout=remaining, interval=interval, on_progress=on_progress)
 
     def download(
         self,
@@ -398,7 +428,7 @@ class ComfyUIClient:
         with open(local_path, "rb") as f:
             resp = requests.post(
                 f"{self.server_url}/upload/image",
-                files={"image": (name, f, "image/png")},
+                files={"image": (name, f, "image/jpeg" if local_path.suffix.lower() in (".jpg", ".jpeg") else "image/png")},
                 timeout=30,
             )
         resp.raise_for_status()
@@ -435,7 +465,7 @@ class ComfyUIClient:
             # A prompt resumed by a new client instance was submitted with the
             # original instance's client_id, so its websocket events are not
             # guaranteed to reach this socket. Poll authoritative history.
-            entry = self.poll(prompt_id, timeout=timeout, interval=interval)
+            entry = self.poll(prompt_id, timeout=timeout, interval=interval, on_progress=on_progress)
         else:
             entry = self._wait(
                 prompt_id, timeout=timeout, interval=interval, on_progress=on_progress
