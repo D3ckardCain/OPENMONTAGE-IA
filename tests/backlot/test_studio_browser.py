@@ -1649,15 +1649,16 @@ def test_wan_text_to_video_receipt_preview_and_add_use_project_scoped_api(staged
         page.locator('#text-to-video-prompt').fill(prompt)
         page.locator('#text-to-video-submit').click()
         expect(page.locator('#text-to-video-status')).to_contain_text('Vídeo listo',timeout=5000)
-        expect(page.locator('#text-to-video-results')).to_contain_text('Wan 2.2')
+        expect(page.locator('#text-to-video-results')).to_have_count(0)
+        expect(page.locator('#media-list .text-video-media')).to_contain_text('Wan 2.2')
         assert len(posts)==1
         assert len(brief_writes)==1 and brief_writes[0]['original_request']==prompt
         assert posts[0]['prompt']==prompt
         request_id=posts[0]['request_id']
         assert len(request_id)==32 and all(char in '0123456789abcdef' for char in request_id)
-        page.locator('#text-to-video-results').get_by_role('button',name='Vista previa').click()
+        page.locator('#media-list .text-video-media').get_by_role('button',name='Vista previa').click()
         expect(page.locator('#preview-video')).to_have_attribute('src',video_url(request_id))
-        page.locator('#text-to-video-results').get_by_role('button',name='Añadir a la línea de tiempo').click()
+        page.locator('#media-list .text-video-media').get_by_role('button',name='Añadir').click()
         expect(page.locator('#edit-revision')).to_have_text('Revisión 1')
         assert added==[{'revision':0}]
         browser.close()
@@ -1883,18 +1884,19 @@ def test_t2v_availability_identity_and_saved_receipt_recovery(staged_backlot_ser
         page.reload()
         expect(mode).to_be_enabled()
         expect(page.locator("#text-to-video-prompt")).to_be_enabled()
-        expect(page.locator("#text-to-video-results")).to_contain_text("QA sintético guardado")
+        expect(page.locator("#text-to-video-results")).to_have_count(0)
+        expect(page.locator("#media-list .text-video-media")).to_contain_text("QA sintético guardado")
         expect(page.locator("#media-list .text-video-media")).to_have_count(1)
         page.locator("#mode-text-to-video").click()
         expect(page.locator("#text-to-video-form")).to_be_visible()
         expect(page.locator("#text-to-video-submit")).to_be_enabled()
 
-        page.locator("#text-to-video-results button.quiet-button").first.click()
+        page.locator("#media-list .text-video-media button.quiet-button").first.click()
         expect(page.locator("#preview-video")).to_have_attribute(
             "src", f"/api/studio/editor/{pid}/text-to-video/requests/{request_id}/video"
         )
         expect(page.locator("#viewer-empty")).to_be_hidden()
-        expect(page.locator("#text-to-video-results button.primary-button")).to_be_enabled()
+        expect(page.locator("#media-list .text-video-media button.quiet-button").nth(1)).to_be_enabled()
         video_status = page.evaluate(
             "async url => (await fetch(url)).status",
             f"/api/studio/editor/{pid}/text-to-video/requests/{request_id}/video",

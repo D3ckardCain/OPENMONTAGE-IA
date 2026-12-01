@@ -759,10 +759,9 @@ function showTextVideoPreview(key,url,label){
 }
 function generatedVideoUrl(pid,requestId){return `${textVideoRoot(pid)}/requests/${encodeURIComponent(requestId)}/video`}
 function renderTextVideoResults(){
-  const results=state.pid?(state.textToVideo?.results||[]):[],root=$('#text-to-video-results'),media=$('#media-list');
-  if(!root||!media)return;
+  const results=state.pid?(state.textToVideo?.results||[]):[],media=$('#media-list');
+  if(!media)return;
   media.querySelectorAll('.text-video-media').forEach(node=>node.remove());
-  root.replaceChildren();
   for(const result of results){
     if(!/^[a-f0-9]{32}$/.test(result.request_id||''))continue;
     const id=result.request_id,label=result.label||'Vídeo generado · Wan 2.2';
@@ -774,13 +773,6 @@ function renderTextVideoResults(){
     const meta=document.createElement('small');meta.textContent=`MP4 · ${Number.isFinite(result.bytes)?`${Math.round(result.bytes/1048576)} MB`:'tamaño no informado'} · proyecto actual`;
     detail.append(title,meta);row.append(kind,detail);row.onclick=()=>selectGeneratedTextVideo(id,label);row.ondblclick=()=>addGeneratedTextVideo(id);
     const mediaActions=document.createElement('div');mediaActions.className='media-result-actions';const mediaPreview=document.createElement('button');mediaPreview.type='button';mediaPreview.className='quiet-button';mediaPreview.textContent='Vista previa';mediaPreview.onclick=()=>selectGeneratedTextVideo(id,label);const mediaAdd=document.createElement('button');mediaAdd.type='button';mediaAdd.className='quiet-button';mediaAdd.textContent='Añadir';mediaAdd.disabled=!state.edit||state.textToVideo.busy||state.busy;mediaAdd.onclick=()=>addGeneratedTextVideo(id);mediaActions.append(mediaPreview,mediaAdd);item.append(row,mediaActions);media.append(item);
-    const card=document.createElement('article');card.className='text-video-result';
-    const details=document.createElement('div');const heading=document.createElement('strong');heading.textContent=label;
-    const info=document.createElement('small');info.textContent=`Completado ${result.completed_at||'sin fecha disponible'}${result.model?` · ${result.model}`:''}`;details.append(heading,info);
-    const actions=document.createElement('div');actions.className='text-to-video-buttons';
-    const preview=document.createElement('button');preview.type='button';preview.className='quiet-button';preview.textContent='Vista previa';preview.onclick=()=>selectGeneratedTextVideo(id,label);
-    const add=document.createElement('button');add.type='button';add.className='primary-button';add.textContent='Añadir a la línea de tiempo';add.disabled=!state.edit||state.textToVideo.busy||state.busy;add.onclick=()=>addGeneratedTextVideo(id);
-    actions.append(preview,add);card.append(details,actions);root.append(card);
   }
   const count=media.querySelectorAll('.media-row').length;$('#media-count').textContent=`${count} elemento${count===1?'':'s'}`;
   textVideoControls();
