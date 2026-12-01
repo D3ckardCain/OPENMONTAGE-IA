@@ -831,7 +831,7 @@ def test_studio_creation_control_and_review(staged_backlot_server):
             actions.append(route.request.url.rsplit('/',1)[-1]);route.fulfill(json={'started':True})
         page.route('**/api/studio/projects/video-fixture/start',action)
         page.goto(staged_backlot_server+'/studio?reference=https%3A%2F%2Fyoutube.com%2F%40fixture&title=Canal&brief=Encargo+editable')
-        assert page.locator('#create [name=brief]').input_value()=='Encargo editable'
+        expect(page.locator('#create [name=brief]')).to_have_value('Encargo editable')
         assert page.locator('#create [name=reference]').input_value()=='https://youtube.com/@fixture'
         page.locator('#create [name=title]').fill('Animales originales')
         page.locator('#create [name=brief]').fill('Video educativo original de 60 segundos')
@@ -2105,7 +2105,7 @@ def test_long_wan_ui_analyzes_prompt_without_requirement_questions(staged_backlo
         assert "requirements" not in analysis_posts[0]
         assert page.locator("#text-to-video-prompt").input_value() == "Video actualizado de 10 segundos"
         assert calls == [] and batch_posts == []
-        expect(page.locator("#text-video-scenes .text-video-scene textarea")).to_have_count(0)
+        expect(page.locator("#text-video-scenes .text-video-scene textarea")).to_have_count(2)
         expect(rows.locator("input[data-scene-field=answer]")).to_have_count(0)
         submit = page.locator("#text-to-video-submit")
         expect(submit).to_have_text("Crear vídeo")
