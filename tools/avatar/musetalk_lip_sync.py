@@ -445,7 +445,7 @@ class MuseTalkLipSync(BaseTool):
                 args, cwd=source, env=env, capture_output=True, text=True,
                 timeout=int(inputs.get("timeout_seconds", 1800)), check=False,
             )
-            output_log = "\\n".join(
+            output_log = "\n".join(
                 part.strip() for part in (completed.stdout or "", completed.stderr or "") if part.strip()
             )
             if completed.returncode:
