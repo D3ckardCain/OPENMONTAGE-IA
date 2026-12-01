@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -118,6 +119,40 @@ REQUIRED_DISTRIBUTIONS = (
     "torch", "torchvision", "diffusers", "transformers", "mmcv", "mmengine",
     "mmdet", "mmpose", "omegaconf", "opencv-python", "librosa",
 )
+
+_MODEL_LAYOUT_LOCK = threading.Lock()
+_DWPOSE_CONFIG = "musetalk/utils/dwpose/rtmpose-l_8xb32-270e_coco-ubody-wholebody-384x288.py"
+_DWPOSE_WEIGHTS = "models/dwpose/dw-ll_ucoco_384.pth"
+
+
+def _ensure_upstream_model_layout(source_dir: Path, model_dir: Path) -> None:
+    """Expose downloaded model files at MuseTalk's expected cwd-relative paths."""
+    source_models = source_dir / "models"
+    model_files = model_dir / "models"
+    if not (source_dir / _DWPOSE_CONFIG).is_file():
+        raise FileNotFoundError(f"Falta la configuración DWPose del código MuseTalk: {source_dir / _DWPOSE_CONFIG}")
+    if not (model_files / "dwpose/dw-ll_ucoco_384.pth").is_file():
+        raise FileNotFoundError(f"Faltan los pesos DWPose: {model_files / 'dwpose/dw-ll_ucoco_384.pth'}")
+
+    with _MODEL_LAYOUT_LOCK:
+        if source_models.is_dir():
+            if (source_models / "dwpose/dw-ll_ucoco_384.pth").is_file():
+                return
+            raise FileExistsError(
+                f"La carpeta {source_models} ya existe y no apunta a los modelos MuseTalk descargados"
+            )
+        if source_models.exists() or source_models.is_symlink():
+            raise FileExistsError(f"La ruta de montaje MuseTalk ya existe y no es una carpeta válida: {source_models}")
+        if os.name == "nt":
+            command = f'mklink /J "{source_models}" "{model_files}"'
+            result = subprocess.run(
+                ["cmd.exe", "/d", "/c", command], capture_output=True, text=True, check=False,
+            )
+            if result.returncode != 0 or not (source_models / "dwpose/dw-ll_ucoco_384.pth").is_file():
+                detail = (result.stderr or result.stdout or "mklink no confirmó la unión").strip()
+                raise OSError(f"No se pudo enlazar la carpeta de modelos MuseTalk: {detail}")
+        else:
+            source_models.symlink_to(model_files, target_is_directory=True)
 
 
 def _metadata_versions(runtime_python: Path) -> dict[str, str]:
@@ -393,8 +428,9 @@ class MuseTalkLipSync(BaseTool):
             ]
             if inputs.get("use_float16", True):
                 args.append("--use_float16")
+            _ensure_upstream_model_layout(source, models)
             completed = subprocess.run(
-                args, cwd=models, env=env, capture_output=True, text=True,
+                args, cwd=source, env=env, capture_output=True, text=True,
                 timeout=int(inputs.get("timeout_seconds", 1800)), check=False,
             )
             if completed.returncode:
