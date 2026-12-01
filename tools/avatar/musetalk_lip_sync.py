@@ -445,30 +445,42 @@ class MuseTalkLipSync(BaseTool):
                 args, cwd=source, env=env, capture_output=True, text=True,
                 timeout=int(inputs.get("timeout_seconds", 1800)), check=False,
             )
+            stdout_tail = (completed.stdout or "").replace("\r", "\n").strip()[-420:]
+            stderr_tail = (completed.stderr or "").replace("\r", "\n").strip()[-260:]
             output_log = "\n".join(
-                part.strip() for part in (completed.stdout or "", completed.stderr or "") if part.strip()
-            )
+                label + ": " + value for label, value in (
+                    ("stdout final", stdout_tail), ("stderr final", stderr_tail),
+                ) if value
+            ) or "MuseTalk no devolvió detalles del proceso"
             if completed.returncode:
-                detail = output_log[-2400:] or "MuseTalk no devolvió detalles del error"
-                return ToolResult(success=False, error=f"MuseTalk terminó con código {completed.returncode}: {detail}")
+                return ToolResult(
+                    success=False,
+                    error=f"MuseTalk terminó con código {completed.returncode}: {output_log}",
+                )
             generated = result_dir / "v15" / "musetalk-result.mp4"
             if not generated.is_file() or generated.stat().st_size <= 0:
-                candidates = [
+                all_mp4 = [
                     path for path in result_dir.rglob("*.mp4")
-                    if path.is_file() and path.stat().st_size > 0
+                    if path.is_file()
+                ]
+                candidates = [
+                    path for path in all_mp4
+                    if path.stat().st_size > 0
                     and not path.name.startswith("temp_")
                     and not path.name.endswith("_concat.mp4")
                 ]
                 if len(candidates) == 1:
                     generated = candidates[0]
                 else:
-                    found = ", ".join(str(path.relative_to(result_dir)) for path in candidates) or "ninguno"
-                    detail = output_log[-650:] or "MuseTalk terminó sin escribir mensajes"
+                    found = ", ".join(
+                        f"{path.relative_to(result_dir)} ({path.stat().st_size} bytes)"
+                        for path in all_mp4
+                    ) or "ninguno"
                     return ToolResult(
                         success=False,
                         error=(
                             "MuseTalk no produjo el MP4 final. "
-                            f"MP4 finales encontrados: {found}. Diagnóstico: {detail}"
+                            f"Archivos MP4 encontrados: {found}. {output_log}"
                         ),
                     )
             probe = subprocess.run(
