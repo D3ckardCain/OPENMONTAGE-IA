@@ -6,12 +6,14 @@ import json
 import math
 import re
 import threading
+import tempfile
+import wave
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from lib import production_studio as studio, studio_editor as editor
-from lib.studio_text_video_brief import validate_generation
+from lib.studio_text_video_brief import extract_spoken_dialogue, get_brief, speech_requested, validate_generation
 
 ACTIVE: dict[tuple[str, str], threading.Thread] = {}
 MAX_PROMPT_CHARS = 2000
@@ -20,6 +22,82 @@ PROFILE = "wan22-14b-t2v-4step"
 
 class GenerationUnavailable(RuntimeError):
     """Local ComfyUI or its Wan T2V model stack is not available."""
+
+
+SPEECH_VOICE_ID = "es_ES-sharvard-medium"
+
+
+def speech_availability() -> dict:
+    """Check local Spanish Piper and MuseTalk without downloading or loading weights."""
+    from lib.studio_piper import catalog
+    voice = next((item for item in catalog() if item.get("id") == SPEECH_VOICE_ID), None)
+    if not voice or not voice.get("available") or voice.get("blocked"):
+        return {"available": False, "reason": f"Falta la voz española local Piper {SPEECH_VOICE_ID} o está bloqueada."}
+    speakers = voice.get("speakers") or {"default": 0}
+    speaker_ids = sorted({value for value in speakers.values()
+                          if type(value) is int and value >= 0})
+    if not speaker_ids:
+        return {"available": False, "reason": "Piper no informa un hablante válido para la voz española."}
+    from tools.avatar.musetalk_lip_sync import MuseTalkLipSync
+    report = MuseTalkLipSync().diagnose()
+    if not report.get("available"):
+        reasons = "; ".join(report.get("reasons", []))
+        return {"available": False, "reason": "MuseTalk local no está listo: " + reasons}
+    return {"available": True, "voice": SPEECH_VOICE_ID, "speaker_id": speaker_ids[0],
+            "lip_sync_model": report.get("model_variant", "MuseTalk local")}
+
+
+def _wan_resolution(pid: str) -> tuple[int, int]:
+    ratio = editor.state(pid).get("edit_decisions", {}).get("output", {}).get("ratio", "16:9")
+    return {
+        "16:9": (832, 480), "9:16": (480, 832),
+        "1:1": (640, 640), "4:5": (640, 800),
+    }.get(ratio, (832, 480))
+
+
+def _speech_audio(pid: str, request_id: str, dialogue_text: str,
+                  duration: float, voice: dict, artifact_dir: Path) -> Path:
+    """Synthesize the exact quoted dialogue and pad silence to the scene duration."""
+    import hashlib
+    from lib import studio_piper
+
+    piper_id = hashlib.sha256((request_id + ":piper").encode("ascii")).hexdigest()[:32]
+    preview = studio_piper.preview(pid, {
+        "request_id": piper_id, "voice": voice["voice"],
+        "speaker_id": voice["speaker_id"], "text": dialogue_text,
+    })
+    project = studio.project_path(pid)
+    source = Path(preview.get("output") or (project / preview["relative_path"])).resolve()
+    source.relative_to(project.resolve())
+    if not source.is_file() or source.is_symlink():
+        raise ValueError("Piper no produjo un WAV local verificable")
+    temp = tempfile.NamedTemporaryFile(prefix=request_id + "-voice-", suffix=".wav",
+                                       dir=artifact_dir, delete=False)
+    padded_path = Path(temp.name)
+    temp.close()
+    try:
+        with wave.open(str(source), "rb") as reader:
+            params = reader.getparams()
+            audio = reader.readframes(reader.getnframes())
+        if params.comptype != "NONE" or params.framerate <= 0 or params.nchannels <= 0 or params.sampwidth <= 0:
+            raise ValueError("Piper produjo un formato WAV que MuseTalk no admite")
+        frame_width = params.nchannels * params.sampwidth
+        frames = len(audio) // frame_width
+        max_frames = int(duration * params.framerate)
+        if frames <= 0 or frames > max_frames:
+            seconds = frames / params.framerate if params.framerate else 0
+            raise ValueError(
+                f"El diálogo de la escena dura {seconds:.2f} s y no cabe en sus {duration:.2f} s; "
+                "reduce el texto o aumenta la duración antes de generar."
+            )
+        silence_frames = max_frames - frames
+        with wave.open(str(padded_path), "wb") as writer:
+            writer.setparams(params)
+            writer.writeframes(audio + (b"\x00" * silence_frames * frame_width))
+        return padded_path
+    except Exception:
+        padded_path.unlink(missing_ok=True)
+        raise
 
 
 def _request_id(value: object) -> str:
@@ -49,7 +127,7 @@ def _public(record: dict) -> dict:
     result = {key: record.get(key) for key in (
         "request_id", "project_id", "state", "profile", "prompt_chars",
         "stage", "created_at", "started_at", "updated_at", "completed_at", "error", "prompt_id",
-        "queue_position",
+        "queue_position", "audio_verified",
     )}
     if not result.get("stage"):
         result["stage"] = {
@@ -273,20 +351,42 @@ def availability(pid: str, tool=None) -> dict:
 
 def _run(pid: str, request_id: str, prompt: str, tool, record_path: Path, output: Path):
     key = (pid, request_id)
+    padded_audio = None
+    raw_output = output
     try:
         with studio.LOCK:
             record = _read_record(studio.project_path(pid), record_path)
             started_at = record.get("started_at") or studio.now()
-            record.update(state="queued", stage="queued", started_at=started_at, updated_at=studio.now())
+            record.update(state="running" if record.get("dialogue_text") else "queued",
+                          stage="synthesizing_voice" if record.get("dialogue_text") else "queued",
+                          started_at=started_at, updated_at=studio.now())
+            studio.save_json(record_path, record)
+        dialogue_text = record.get("dialogue_text") or ""
+        if dialogue_text:
+            raw_output = record_path.parent / f"{request_id}-wan-source.mp4"
+            if raw_output.exists() or raw_output.is_symlink():
+                raise ValueError("Ya existe un video fuente para esta solicitud; no se sobrescribirá")
+            padded_audio = _speech_audio(
+                pid, request_id, dialogue_text, float(record["duration_seconds"]),
+                record["voice_profile"], record_path.parent,
+            )
+        with studio.LOCK:
+            record = _read_record(studio.project_path(pid), record_path)
+            record.update(state="running", stage="generating_video", updated_at=studio.now())
             studio.save_json(record_path, record)
         tool._status_callback = lambda data: _record_comfy_event(pid, request_id, record_path, data)
-        result = tool.execute({
+        width, height = _wan_resolution(pid)
+        inputs = {
             "operation": "text_to_video",
             "model_family": "wan2.2",
             "prompt": prompt,
-            "output_path": str(output),
+            "width": width, "height": height,
+            "output_path": str(raw_output),
             "wan_workflow_path": record.get("workflow_path"),
-        })
+        }
+        if record.get("seed") is not None:
+            inputs["seed"] = record["seed"]
+        result = tool.execute(inputs)
         data = getattr(result, "data", {}) or {}
         if not getattr(result, "success", False):
             prompt_id = data.get("prompt_id")
@@ -299,20 +399,39 @@ def _run(pid: str, request_id: str, prompt: str, tool, record_path: Path, output
                               error=error, prompt_id=prompt_id)
                 studio.save_json(record_path, record)
             return
-        with studio.LOCK:
-            record = _read_record(studio.project_path(pid), record_path)
-            record.update(state="running", stage="saving", updated_at=studio.now())
-            studio.save_json(record_path, record)
         actual = Path(str(data.get("output") or "")).resolve()
-        if actual != output.resolve() or output.is_symlink() or not output.is_file() or output.stat().st_size <= 0:
-            raise ValueError("El adaptador no entregó el MP4 esperado dentro del proyecto")
+        if actual != raw_output.resolve() or raw_output.is_symlink() or not raw_output.is_file() or raw_output.stat().st_size <= 0:
+            raise ValueError("Wan no entregó el MP4 esperado dentro del proyecto")
+        if dialogue_text:
+            with studio.LOCK:
+                record = _read_record(studio.project_path(pid), record_path)
+                record.update(state="running", stage="synchronizing_lips", updated_at=studio.now())
+                studio.save_json(record_path, record)
+            from tools.avatar.musetalk_lip_sync import MuseTalkLipSync
+            synced = MuseTalkLipSync().execute({
+                "operation": "postprocess", "video_path": str(raw_output),
+                "audio_path": str(padded_audio), "output_path": str(output),
+                "use_float16": True, "timeout_seconds": 1800,
+            })
+            if not getattr(synced, "success", False):
+                raise ValueError(str(getattr(synced, "error", None) or "MuseTalk no pudo sincronizar la voz"))
+            sync_data = getattr(synced, "data", {}) or {}
+            if (Path(str(sync_data.get("output") or "")).resolve() != output.resolve()
+                    or output.is_symlink() or not output.is_file() or output.stat().st_size <= 0):
+                raise ValueError("MuseTalk no entregó un MP4 final verificable con voz")
+            raw_output.unlink(missing_ok=True)
+        if output.is_symlink() or not output.is_file() or output.stat().st_size <= 0:
+            raise ValueError("No existe un MP4 final válido")
         with studio.LOCK:
             record = _read_record(studio.project_path(pid), record_path)
+            model = data.get("model", "Wan 2.2 T2V local")
+            if dialogue_text:
+                model += " + Piper local + MuseTalk local"
             record.update(
                 state="completed", stage="completed", updated_at=studio.now(), completed_at=studio.now(),
                 relative_path=f"medios_generados/{output.name}", bytes=output.stat().st_size,
-                model=data.get("model", "Wan 2.2 T2V local"),
-                workflow_provenance=data.get("workflow_provenance"),
+                model=model, workflow_provenance=data.get("workflow_provenance"),
+                audio_verified=bool(dialogue_text),
             )
             studio.save_json(record_path, record)
     except Exception as exc:
@@ -324,6 +443,8 @@ def _run(pid: str, request_id: str, prompt: str, tool, record_path: Path, output
                           completed_at=studio.now(), error=str(exc)[:2000], prompt_id=prompt_id)
             studio.save_json(record_path, record)
     finally:
+        if padded_audio:
+            padded_audio.unlink(missing_ok=True)
         with studio.LOCK:
             ACTIVE.pop(key, None)
             claim = record_path.with_suffix(".claim")
@@ -344,18 +465,50 @@ def start(pid: str, data: dict, *, scene_batch: bool = False) -> dict:
     prompt = prompt.strip()
     if not prompt or len(prompt) > MAX_PROMPT_CHARS or "\x00" in prompt:
         raise ValueError(f"El prompt debe tener entre 1 y {MAX_PROMPT_CHARS} caracteres")
-    if set(data) - {"prompt", "request_id", "allow_single_short_clip", "accept_silent_output"}:
+    allowed = {"prompt", "request_id", "allow_single_short_clip", "accept_silent_output",
+               "dialogue_text", "seed", "duration_seconds"}
+    if set(data) - allowed:
         raise ValueError("La solicitud contiene campos desconocidos")
     validate_generation(pid, data, scene_batch=scene_batch)
     request_id = _request_id(data.get("request_id"))
-    prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    brief = get_brief(pid)
+    voice_source = "\n".join((brief.get("original_request", ""), brief.get("requirements", {}).get("sound", "")))
+    requested_speech = speech_requested(voice_source)
+    dialogue_text = data.get("dialogue_text")
+    if dialogue_text is None and requested_speech and not scene_batch:
+        dialogue_text = " ".join(extract_spoken_dialogue(voice_source))
+    if dialogue_text is not None and (not isinstance(dialogue_text, str) or len(dialogue_text) > 1000
+                                     or "\x00" in dialogue_text):
+        raise ValueError("El diálogo literal de esta escena no es válido")
+    dialogue_text = (dialogue_text or "").strip()
+    if dialogue_text:
+        source_dialogue = " ".join(extract_spoken_dialogue(voice_source))
+        if dialogue_text not in source_dialogue:
+            raise ValueError("El diálogo de escena debe proceder literalmente del Audio: del encargo")
+        voice_profile = speech_availability()
+        if not voice_profile.get("available"):
+            raise GenerationUnavailable(voice_profile.get("reason") or "Piper/MuseTalk local no disponible")
+    else:
+        voice_profile = None
+    seed = data.get("seed")
+    if seed is not None and (type(seed) is not int or not 1 <= seed <= 2**64 - 1):
+        raise ValueError("La semilla debe ser un entero entre 1 y 2^64-1")
+    prompt_hash = hashlib.sha256(json.dumps(
+        {"prompt": prompt, "dialogue_text": dialogue_text, "seed": seed},
+        ensure_ascii=False, sort_keys=True,
+    ).encode("utf-8")).hexdigest()
+    duration_seconds = data.get("duration_seconds", brief.get("requested_duration_seconds") or (81 / 16))
+    if (isinstance(duration_seconds, bool) or not isinstance(duration_seconds, (int, float))
+            or not 0.1 <= float(duration_seconds) <= 81 / 16):
+        raise ValueError("La duración de voz debe estar entre 0.1 y 5.0625 segundos por escena")
+    duration_seconds = float(duration_seconds)
     project, folder, record_path, claim, output = _paths(pid, request_id)
-    editor.state(pid)  # Require an editable project before any ComfyUI request.
+    editor.state(pid)
     with studio.LOCK:
         if record_path.exists():
             record = _read_record(project, record_path)
             if record.get("prompt_sha256") != prompt_hash:
-                raise editor.Conflict("request_id ya corresponde a otro prompt")
+                raise editor.Conflict("request_id ya corresponde a otros datos de generación")
             return {**status(pid, request_id), "reused_request": True}
         if not scene_batch:
             import sys
@@ -395,6 +548,10 @@ def start(pid: str, data: dict, *, scene_batch: bool = False) -> dict:
                 "relative_path": f"medios_generados/{output.name}",
                 "created_at": now, "updated_at": now,
                 "scene_batch": bool(scene_batch),
+                "dialogue_text": dialogue_text,
+                "duration_seconds": float(duration_seconds),
+                "voice_profile": voice_profile,
+                "seed": seed,
             }
             studio.save_json(record_path, record)
             thread = threading.Thread(

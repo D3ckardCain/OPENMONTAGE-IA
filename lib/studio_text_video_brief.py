@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import math
+import re
 from pathlib import Path
 from lib import production_studio as studio, studio_editor as editor
 
@@ -174,21 +175,38 @@ def save_brief(pid: str, data: dict) -> dict:
         studio.save_json(record, brief)
     return brief
 
+def speech_requested(original: str) -> bool:
+    value = original or ""
+    return bool(
+        re.search(r"\baudio\s*:", value, re.IGNORECASE)
+        or re.search(
+            r"\b(?:voz|hablar\w*|di[aá]logo|sincroniz\w*|lip[ -]?sync|"
+            r"spoken\s+dialogue|talking|speaks)\b",
+            value, re.IGNORECASE,
+        )
+    )
+
+
+def extract_spoken_dialogue(original: str) -> list[str]:
+    """Return literal text explicitly attached to Audio: markers; never invent speech."""
+    pattern = re.compile(r"""(?is)\baudio\s*:\s*['"“‘](.+?)['"”’]""")
+    return [match.group(1).strip() for match in pattern.finditer(original or "")
+            if match.group(1).strip()]
+
+
 def validate_generation(pid: str, data: dict, *, scene_batch: bool = False) -> None:
-    """Validate requested duration without requiring consent checkboxes."""
+    """Validate duration and require quoted speech when the brief requests voice."""
     brief = get_brief(pid)
     duration = brief.get("requested_duration_seconds")
     if duration is not None and duration > MAX_CLIP_SECONDS:
         plan = brief.get("technical_plan", {})
         if not (scene_batch and plan.get("scene_generation_available") and plan.get("assembly_available")):
             raise ValueError("La duración supera un clip Wan; analiza y genera el plan completo de escenas")
-    # Wan T2V produces silent footage. Until a local voice + lip-sync chain
-    # is connected, never spend GPU or mark a spoken-video request as complete.
-    speech_request = brief.get("original_request", "").casefold()
-    speech_terms = ("audio:", "voz", "hablar", "hablando", "diálogo", "dialogo",
-                    "sincroniz", "lip sync", "lipsync", "spoken dialogue", "talking", "speaks")
-    if any(term in speech_request for term in speech_terms):
+    original = brief.get("original_request", "")
+    requirements = brief.get("requirements", {})
+    voice_source = "\n".join((original, requirements.get("sound", "")))
+    if speech_requested(voice_source) and not extract_spoken_dialogue(voice_source):
         raise ValueError(
-            "Este encargo pide voz o diálogo, pero Wan T2V solo genera video mudo y "
-            "la sincronización local de labios aún no está conectada. No se inició la generación."
+            "El encargo pide voz, pero no contiene diálogo literal marcado como Audio: «texto». "
+            "No se inventó un guion ni se inició la generación."
         )

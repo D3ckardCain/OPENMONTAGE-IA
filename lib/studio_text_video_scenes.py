@@ -11,10 +11,23 @@ from pathlib import Path
 
 from lib import production_studio as studio, studio_editor as editor
 from lib import studio_text_to_video as clips
-from lib.studio_text_video_brief import MAX_CLIP_SECONDS, get_brief
+from lib.studio_text_video_brief import (MAX_CLIP_SECONDS, extract_spoken_dialogue, get_brief, speech_requested)
 
 ACTIVE: dict[tuple[str, str], threading.Thread] = {}
 ID_RE = re.compile(r"[a-f0-9]{32}")
+
+
+def _dialogue_for_scenes(original: str, count: int) -> list[str]:
+    lines = extract_spoken_dialogue(original)
+    if not lines:
+        if speech_requested(original):
+            raise ValueError("No se encontró diálogo literal marcado como Audio: «texto»")
+        return [""] * count
+    if len(lines) == count:
+        return lines
+    words = " ".join(lines).split()
+    return [" ".join(words[(i * len(words)) // count:((i + 1) * len(words)) // count])
+            for i in range(count)]
 
 
 def _folder(pid: str):
@@ -76,6 +89,8 @@ def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
     raw = data["scenes"]
     if not isinstance(raw, list) or not 2 <= len(raw) <= 200:
         raise ValueError("Describe entre 2 y 200 escenas para generar un vídeo largo")
+    voice_source = "\n".join((brief.get("original_request", ""), brief.get("requirements", {}).get("sound", "")))
+    scene_dialogue = _dialogue_for_scenes(voice_source, len(raw))
     scenes = []
     for index, item in enumerate(raw):
         if not isinstance(item, dict) or set(item) - {"duration_seconds", "description", "question", "answer", "question_required", "shot_role", "source_quotes", "question_reason"}:
@@ -107,7 +122,8 @@ def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
             raise ValueError(f"Escena {index + 1}: responde la pregunta pendiente en opciones avanzadas antes de generar")
         scenes.append({"index": index + 1, "duration_seconds": round(float(duration), 6),
                        "description": description.strip(), "question": question.strip(),
-                       "answer": answer.strip(), "question_required": question_required, "state": "pending",
+                       "answer": answer.strip(), "dialogue_text": scene_dialogue[index],
+                       "question_required": question_required, "state": "pending",
                        **({"shot_role": shot_role} if shot_role else {}),
                        "source_quotes": source_quotes, "question_reason": question_reason.strip(),
                        "request_id": uuid.uuid4().hex})
@@ -167,7 +183,7 @@ def create(pid: str, data: dict) -> dict:
         "original_request": brief["original_request"],
         "requested_duration_seconds": brief["requested_duration_seconds"],
         "requirements": brief.get("requirements", {}),
-        "scenes": [{k: scene.get(k) for k in ("duration_seconds", "description", "question", "answer",
+        "scenes": [{k: scene.get(k) for k in ("duration_seconds", "description", "question", "answer", "dialogue_text",
                                                 "question_required", "shot_role", "source_quotes", "question_reason")} for scene in scenes],
     }, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     with studio.LOCK:
@@ -183,6 +199,10 @@ def create(pid: str, data: dict) -> dict:
     ready = clips.availability(pid)
     if ready.get("available") is not True:
         raise clips.GenerationUnavailable(ready.get("reason") or "Preflight Wan 2.2 no disponible")
+    if any(scene.get("dialogue_text") for scene in scenes):
+        speech_ready = clips.speech_availability()
+        if speech_ready.get("available") is not True:
+            raise clips.GenerationUnavailable(speech_ready.get("reason") or "La cadena local de voz y sincronización no está disponible")
     with studio.LOCK:
         if ACTIVE:
             raise editor.Conflict("Ya hay un lote Wan activo; consulta su recibo.")
@@ -242,6 +262,11 @@ def status(pid: str, batch_id: str) -> dict:
 
 
 def _prompt(brief: dict, scene: dict) -> str:
+    # Extrae audio y sincronización labial de storyboards guardados anteriormente.
+    description = re.sub(r"""(?is)\bAudio\s*:\s*['"“‘].*?['"”’]""", "", scene["description"])
+    description = re.sub(r"(?i)movimientos? de labios[^.]*\.?", "", description)
+    description = re.sub(r"(?i)sincronizados? con la voz[^.]*\.?", "", description)
+    description = re.sub(r"(?i)audio\s*:[^.]*\.?", "", description)
     # Wan T2V solo recibe instrucciones visuales. El encargo original puede
     # incluir diálogo/audio y no debe convertirse en texto, carteles o bocas.
     parts = [
@@ -252,7 +277,7 @@ def _prompt(brief: dict, scene: dict) -> str:
         "primerísimos planos, sin bocas exageradas, sin texto, letras, subtítulos, "
         "carteles, logotipos, postales, collage ni pantalla dividida. "
         "Representar solo la acción visual descrita.",
-        f"Escena {scene['index']}: {scene['description']}",
+        f"Escena {scene['index']}: {description.strip()}",
     ]
     requirements = brief.get("requirements", {})
     for label, key in (("Persona", "protagonist"), ("Acción", "action"),
@@ -287,6 +312,9 @@ def _run(pid: str, batch_id: str, record_path: Path) -> None:
                 clips.start(pid, {
                     "prompt": _prompt(brief, scene),
                     "request_id": scene["request_id"],
+                    "dialogue_text": scene.get("dialogue_text") or None,
+                    "duration_seconds": scene["duration_seconds"],
+                    "seed": int(batch_id[:12], 16) + 1,
                     "allow_single_short_clip": False,
                     "accept_silent_output": record["accept_silent_output"],
                 }, scene_batch=True)

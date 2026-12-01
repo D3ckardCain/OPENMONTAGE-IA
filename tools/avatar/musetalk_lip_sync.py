@@ -37,7 +37,7 @@ CUDA_RUNTIME_ROOT = REPO_ROOT / ".runtime" / "musetalk-cuda-rtx4060"
 CUDA_RUNTIME_PYTHON = CUDA_RUNTIME_ROOT / "venv" / "Scripts" / "python.exe"
 CUDA_RUNTIME_STATE = CUDA_RUNTIME_ROOT / "setup-state.json"
 CUDA_RUNTIME_REPORT = CUDA_RUNTIME_ROOT / "cuda-compatibility-report.json"
-DEFAULT_MODELS = Path(r"D:\OPENMONTAJE-IA\DESCARGAS_MODELOS\TMElyralab--MuseTalk")
+DEFAULT_MODELS = REPO_ROOT / "DESCARGAS_MODELOS" / "TMElyralab--MuseTalk"
 MINIMUM_VRAM_MB = 4096  # upstream README reports a Windows test at 4 GB in fp16
 
 
