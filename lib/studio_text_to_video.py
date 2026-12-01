@@ -476,15 +476,14 @@ def start(pid: str, data: dict, *, scene_batch: bool = False) -> dict:
     requested_speech = speech_requested(voice_source)
     dialogue_text = data.get("dialogue_text")
     if dialogue_text is None and requested_speech and not scene_batch:
-        dialogue_text = " ".join(extract_spoken_dialogue(voice_source))
+        saved = brief.get("technical_plan", {}).get("segments", [])
+        saved_lines = [scene.get("dialogue_text", "") for scene in saved if isinstance(scene, dict)]
+        dialogue_text = " ".join(saved_lines) or " ".join(extract_spoken_dialogue(voice_source))
     if dialogue_text is not None and (not isinstance(dialogue_text, str) or len(dialogue_text) > 1000
                                      or "\x00" in dialogue_text):
-        raise ValueError("El diálogo literal de esta escena no es válido")
+        raise ValueError("El texto hablado de esta escena no es válido")
     dialogue_text = (dialogue_text or "").strip()
     if dialogue_text:
-        source_dialogue = " ".join(extract_spoken_dialogue(voice_source))
-        if dialogue_text not in source_dialogue:
-            raise ValueError("El diálogo de escena debe proceder literalmente del Audio: del encargo")
         voice_profile = speech_availability()
         if not voice_profile.get("available"):
             raise GenerationUnavailable(voice_profile.get("reason") or "Piper/MuseTalk local no disponible")

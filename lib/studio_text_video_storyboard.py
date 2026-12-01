@@ -10,7 +10,9 @@ import urllib.error
 from typing import Any
 
 from lib import production_studio as studio
-from lib.studio_text_video_brief import MAX_CLIP_SECONDS, MAX_DURATION_SECONDS, MAX_REQUEST_CHARS, MAX_REQUIREMENT_CHARS, REQUIREMENTS
+from lib.studio_text_video_brief import (MAX_CLIP_SECONDS, MAX_DURATION_SECONDS, MAX_REQUEST_CHARS,
+                                        MAX_REQUIREMENT_CHARS, REQUIREMENTS, dialogue_grounded,
+                                        extract_spoken_dialogue)
 
 MAX_SCENES = 200
 SHOT_ROLES = {
@@ -24,11 +26,12 @@ _SCHEMA = {
         "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_DURATION_SECONDS},
         "scenes": {"type": "array", "minItems": 1, "maxItems": MAX_SCENES, "items": {
             "type": "object", "additionalProperties": False,
-            "required": ["duration_seconds", "shot_role", "description"],
+            "required": ["duration_seconds", "shot_role", "description", "dialogue_text"],
             "properties": {
                 "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": MAX_DURATION_SECONDS},
                 "shot_role": {"type": "string", "enum": list(SHOT_ROLES)},
                 "description": {"type": "string", "minLength": 1, "maxLength": 1500},
+                "dialogue_text": {"type": "string", "maxLength": 1000},
             },
         }},
     },
@@ -125,11 +128,27 @@ def _validate(raw: object, original: str, requested: float | None, existing: dic
     expected_count = min(MAX_SCENES, max(1, math.ceil(duration / MAX_CLIP_SECONDS)))
     if not isinstance(scenes_raw, list) or len(scenes_raw) != expected_count:
         raise ValueError(f"El modelo local debe proponer exactamente {expected_count} escenas para cubrir la duración solicitada")
+    source_dialogue = extract_spoken_dialogue(original)
+    if len(source_dialogue) == expected_count:
+        fallback_dialogue = source_dialogue
+    elif source_dialogue:
+        words = " ".join(source_dialogue).split()
+        fallback_dialogue = [" ".join(words[(i * len(words)) // expected_count:
+                                            ((i + 1) * len(words)) // expected_count])
+                             for i in range(expected_count)]
+    else:
+        fallback_dialogue = [""] * expected_count
     scenes, cursor = [], 0.0
     for index, item in enumerate(scenes_raw, 1):
         if not isinstance(item, dict) or not {"duration_seconds", "shot_role", "description"}.issubset(item):
             raise ValueError(f"Escena {index}: esquema no válido")
         length, role, description = item["duration_seconds"], item["shot_role"], item["description"]
+        dialogue_text = item.get("dialogue_text", "")
+        if not isinstance(dialogue_text, str) or len(dialogue_text) > 1000 or "\x00" in dialogue_text:
+            raise ValueError(f"Escena {index}: texto hablado no válido")
+        dialogue_text = dialogue_text.strip() or fallback_dialogue[index - 1]
+        if dialogue_text and not dialogue_grounded(dialogue_text, sources):
+            raise ValueError(f"Escena {index}: el texto hablado debe proceder del encargo; no se inventó diálogo")
         if (isinstance(length, bool) or not isinstance(length, (int, float))
                 or not math.isfinite(length) or not 0.1 <= length <= MAX_DURATION_SECONDS):
             raise ValueError(f"Escena {index}: duración propuesta no válida")
@@ -142,7 +161,8 @@ def _validate(raw: object, original: str, requested: float | None, existing: dic
         length = duration / expected_count
         description = description.strip()
         scenes.append({"index": index, "start_seconds": round(cursor, 6), "end_seconds": round(cursor + length, 6),
-                       "duration_seconds": length, "description": description, "shot_role": role,
+                       "duration_seconds": length, "description": description, "dialogue_text": dialogue_text,
+                       "shot_role": role,
                        "source_quotes": [], "question": question, "question_reason": reason,
                        "question_required": required, "answer": "",
                        "status": "requires_clarification" if question and required else "ready"})
@@ -216,8 +236,10 @@ def propose(original: str, requested_duration: object, requirements: object) -> 
         "Interpreta el encargo completo como una instrucción editorial, no como un formulario de campos. "
         "Propón visualmente las escenas que mejor representen lo pedido. No pidas aclaraciones ni devuelvas preguntas. "
         "Si falta un dato específico, omítelo o usa una representación visual genérica coherente con el encargo; no inventes nombres, cifras, hechos, medicamentos, dosis ni afirmaciones clínicas. "
-        "Escribe para cada escena solo una indicación visual concreta y filmable; el audio y el diálogo se gestionan por una cadena separada y nunca se dibujan. "
-        "No incluyas palabras como Audio, diálogo literal, voz, labios sincronizados, subtítulos, letras, carteles, logotipos, postales o collages en la descripción visual. "
+        "Escribe para cada escena una indicación visual concreta y filmable, y llena dialogue_text solo con palabras habladas literales copiadas del encargo. "
+        "No inventes diálogo. Si el encargo no proporciona palabras exactas, deja dialogue_text vacío. Nunca pongas audio o diálogo dentro de la descripción visual. "
+        "Extrae también texto marcado como Audio: «...» aunque no forme parte de la acción visual. "
+        "No incluyas Audio, diálogo, voz, sincronización, letras, subtítulos, carteles, logos, postales ni collages dentro de la descripción visual. "
         "Para una persona hablando, describe un plano medio con rostro de tamaño natural, persona centrada, fondo simple y encuadre idéntico entre escenas; nunca un primer plano de la boca. "
         "No copies simplemente una cita ni exijas que el usuario complete campos. "
         "Sugiere orden y roles de plano; la propuesta es editable y nunca ejecuta el generador. "

@@ -62,7 +62,7 @@ def _segments(duration: float | None, authored: object = None, original: str = "
     sources = [original] + [value for value in (requirements or {}).values() if isinstance(value, str) and value]
     result = []
     start = 0.0
-    allowed = {"duration_seconds", "description", "question", "answer", "shot_role", "source_quotes", "question_reason", "question_required"}
+    allowed = {"duration_seconds", "description", "dialogue_text", "question", "answer", "shot_role", "source_quotes", "question_reason", "question_required"}
     for index, item in enumerate(authored):
         if not isinstance(item, dict) or set(item) - allowed:
             raise ValueError(f"Escena {index + 1}: campos no admitidos")
@@ -70,6 +70,7 @@ def _segments(duration: float | None, authored: object = None, original: str = "
         if length is None or length > MAX_CLIP_SECONDS:
             raise ValueError(f"Escena {index + 1}: cada toma Wan debe durar como máximo {MAX_CLIP_SECONDS:.4f} s")
         description = _text(item.get("description", ""), f"scenes[{index}].description", MAX_REQUIREMENT_CHARS).strip()
+        dialogue_text = _text(item.get("dialogue_text", ""), f"scenes[{index}].dialogue_text", 1000).strip()
         question = _text(item.get("question", ""), f"scenes[{index}].question", 1000).strip()
         answer = _text(item.get("answer", ""), f"scenes[{index}].answer", 1000).strip()
         quotes = item.get("source_quotes", [])
@@ -85,8 +86,8 @@ def _segments(duration: float | None, authored: object = None, original: str = "
         status = "ready" if description and (not question or answer or not required) else "requires_clarification" if question and required and not answer else "requires_scene_authoring"
         row = {"index": index + 1, "start_seconds": round(start, 6),
                "end_seconds": round(start + length, 6), "duration_seconds": round(length, 6),
-               "description": description or None, "question": question, "answer": answer,
-               "question_reason": reason, "question_required": required, "status": status}
+               "description": description or None, "dialogue_text": dialogue_text,
+               "question": question, "answer": answer, "question_reason": reason, "question_required": required, "status": status}
         if role:
             row["shot_role"] = role
         if quotes:
@@ -175,6 +176,20 @@ def save_brief(pid: str, data: dict) -> dict:
         studio.save_json(record, brief)
     return brief
 
+def dialogue_grounded(dialogue: str, sources: list[str]) -> bool:
+    """Check that dialogue words occur in source order; punctuation may differ."""
+    import unicodedata
+    tokens = lambda value: re.findall(
+        r"[^\W_]+(?:['’][^\W_]+)?",
+        unicodedata.normalize("NFKC", value).casefold(),
+    )
+    wanted = tokens(dialogue)
+    if not wanted:
+        return not dialogue.strip()
+    available = iter(token for source in sources for token in tokens(source))
+    return all(any(found == word for found in available) for word in wanted)
+
+
 def speech_requested(original: str) -> bool:
     value = original or ""
     return bool(
@@ -189,7 +204,7 @@ def speech_requested(original: str) -> bool:
 
 def extract_spoken_dialogue(original: str) -> list[str]:
     """Return literal text explicitly attached to Audio: markers; never invent speech."""
-    pattern = re.compile(r"""(?is)\baudio\s*:\s*['"“‘](.+?)['"”’]""")
+    pattern = re.compile(r"""(?is)\b(?:audio|texto\s+hablado|di[aá]logo|voz)\s*(?:[:：—-]\s*)?['"“‘](.+?)['"”’]""")
     return [match.group(1).strip() for match in pattern.finditer(original or "")
             if match.group(1).strip()]
 
@@ -205,7 +220,11 @@ def validate_generation(pid: str, data: dict, *, scene_batch: bool = False) -> N
     original = brief.get("original_request", "")
     requirements = brief.get("requirements", {})
     voice_source = "\n".join((original, requirements.get("sound", "")))
-    if speech_requested(voice_source) and not extract_spoken_dialogue(voice_source):
+    saved_dialogue = any(
+        scene.get("dialogue_text")
+        for scene in brief.get("technical_plan", {}).get("segments", [])
+    )
+    if speech_requested(voice_source) and not extract_spoken_dialogue(voice_source) and not saved_dialogue:
         raise ValueError(
             "El encargo pide voz, pero no contiene diálogo literal marcado como Audio: «texto». "
             "No se inventó un guion ni se inició la generación."

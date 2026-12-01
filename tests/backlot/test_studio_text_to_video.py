@@ -333,6 +333,7 @@ def _storyboard_response(*, clarification=None, quote="atención hospitalaria"):
             "duration_seconds": 5,
             "shot_role": role_cycle[index % len(role_cycle)],
             "description": f"Plano cinematográfico que muestra {quote} de forma clara y natural.",
+            "dialogue_text": "",
         } for index in range(12)],
     }
     if clarification:

@@ -539,9 +539,23 @@ function textVideoBriefValues(){
     storyboard:t.storyboardMeta||null,
     scenes:[...($('#text-video-scenes')?.querySelectorAll('.text-video-scene')||[])].map((card,index)=>{
       const value=field=>card.querySelector('[data-scene-field="'+field+'"]')?.value??'',source=segments[index]||{};
-      return {duration_seconds:Number(value('duration_seconds')),description:String(card.dataset.sceneDescription||value('description')).trim(),...(source.shot_role?{shot_role:source.shot_role}:{}),...(source.source_quotes?{source_quotes:source.source_quotes}:{})};
+      return {duration_seconds:Number(value('duration_seconds')),description:String(card.dataset.sceneDescription||value('description')).trim(),dialogue_text:String(value('dialogue_text')).trim(),...(source.shot_role?{shot_role:source.shot_role}:{}),...(source.source_quotes?{source_quotes:source.source_quotes}:{})};
     })
   };
+}
+function textVideoSpokenLines(text){
+  const lines=[],pattern=/\b(?:audio|texto\s+hablado|di[aá]logo|voz)\s*(?:[:：—-]\s*)?['"“‘](.+?)['"”’]/giu;
+  let match;while((match=pattern.exec(String(text||'')))!==null){const value=match[1].trim();if(value)lines.push(value)}
+  return lines;
+}
+function textVideoSceneDialogue(scene,index,count,original){
+  if(scene.dialogue_text)return String(scene.dialogue_text);
+  const fromDescription=textVideoSpokenLines(scene.description);
+  if(fromDescription.length)return fromDescription[0];
+  const lines=textVideoSpokenLines(original);
+  if(lines.length===count)return lines[index]||'';
+  const words=lines.join(' ').split(/\s+/).filter(Boolean);
+  return words.slice(Math.floor(index*words.length/count),Math.floor((index+1)*words.length/count)).join(' ');
 }
 function renderTextVideoScenes(brief,{open=false}={}){
   const host=$('#text-video-scenes'),details=$('#text-video-scenes-details'),summary=$('#text-video-scenes-summary');if(!host)return;host.replaceChildren();
@@ -555,6 +569,8 @@ function renderTextVideoScenes(brief,{open=false}={}){
     title.textContent='Escena '+(index+1)+(scene.shot_role?' · '+roles[scene.shot_role]:'')+' · '+Number(scene.duration_seconds||0).toFixed(3)+' s';
     status.className='text-video-scene-status';status.textContent='Propuesta del análisis local';head.append(title,status);card.append(head);
     const description=document.createElement('p');description.className='text-video-scene-description';description.textContent=scene.description||'El análisis no propuso una descripción para esta escena.';card.append(description);
+    const dialogueLabel=document.createElement('label');dialogueLabel.className='text-video-scene-dialogue-label';dialogueLabel.textContent='Texto hablado';
+    const dialogue=document.createElement('textarea');dialogue.className='text-video-scene-dialogue';dialogue.dataset.sceneField='dialogue_text';dialogue.maxLength=1000;dialogue.rows=2;dialogue.placeholder='Vacío si esta escena no lleva voz';dialogue.value=textVideoSceneDialogue(scene,index,segments.length,brief?.original_request||'');dialogueLabel.append(dialogue);card.append(dialogueLabel);
     const duration=document.createElement('input');duration.type='hidden';duration.dataset.sceneField='duration_seconds';duration.value=String(scene.duration_seconds||'');card.append(duration);
     if(scene.source_quotes?.length){const source=document.createElement('small');source.className='text-video-scene-source';source.textContent='Basada en el encargo: '+scene.source_quotes.map(value=>'«'+value+'»').join(' · ');card.append(source)}
     host.append(card);

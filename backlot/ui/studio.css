@@ -144,6 +144,8 @@
 
 /* Single-prompt text-to-video input with local dictation. */
 .text-video-prompt-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.text-video-prompt-head label{font-size:12px;color:#c9d1d9}.text-video-dictation-status{font-size:11px;color:var(--muted,#9ba6b7);line-height:1.4}.text-video-scene-description{margin:.45rem 0;color:var(--text,#e6edf3);font-size:.86rem;line-height:1.5}
+.text-video-scene-dialogue-label{display:grid;gap:.35rem;margin:.55rem 0;color:var(--muted,#8b949e);font-size:.78rem;font-weight:600}
+.text-video-scene-dialogue{width:100%;min-height:3.2rem;padding:.55rem .65rem;border:1px solid var(--border,#30363d);border-radius:6px;background:var(--canvas-subtle,#0d1117);color:var(--text,#e6edf3);font:inherit;font-size:.84rem;line-height:1.4;resize:vertical}
 
 /* The duplicate legacy plan remains only as a hidden compatibility container. */
 #universal-video-plan[hidden]{display:none!important}

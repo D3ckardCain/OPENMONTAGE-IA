@@ -20,8 +20,6 @@ ID_RE = re.compile(r"[a-f0-9]{32}")
 def _dialogue_for_scenes(original: str, count: int) -> list[str]:
     lines = extract_spoken_dialogue(original)
     if not lines:
-        if speech_requested(original):
-            raise ValueError("No se encontró diálogo literal marcado como Audio: «texto»")
         return [""] * count
     if len(lines) == count:
         return lines
@@ -93,12 +91,19 @@ def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
     scene_dialogue = _dialogue_for_scenes(voice_source, len(raw))
     scenes = []
     for index, item in enumerate(raw):
-        if not isinstance(item, dict) or set(item) - {"duration_seconds", "description", "question", "answer", "question_required", "shot_role", "source_quotes", "question_reason"}:
+        if not isinstance(item, dict) or set(item) - {"duration_seconds", "description", "dialogue_text", "question", "answer", "question_required", "shot_role", "source_quotes", "question_reason"}:
             raise ValueError(f"Escena {index + 1}: campos no admitidos")
         duration = item.get("duration_seconds")
         if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not 0.1 <= duration <= MAX_CLIP_SECONDS:
             raise ValueError(f"Escena {index + 1}: la duración debe estar entre 0.1 y {MAX_CLIP_SECONDS:.4f} s")
         description = item.get("description")
+        dialogue_text = item.get("dialogue_text") or scene_dialogue[index]
+        if not dialogue_text:
+            scene_lines = extract_spoken_dialogue(str(description or ""))
+            dialogue_text = scene_lines[0] if scene_lines else ""
+        if not isinstance(dialogue_text, str) or len(dialogue_text) > 1000 or "\x00" in dialogue_text:
+            raise ValueError(f"Escena {index + 1}: texto hablado no válido")
+        dialogue_text = dialogue_text.strip()
         question = item.get("question", "")
         answer = item.get("answer", "")
         question_required = item.get("question_required", bool(question))
@@ -122,11 +127,13 @@ def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
             raise ValueError(f"Escena {index + 1}: responde la pregunta pendiente en opciones avanzadas antes de generar")
         scenes.append({"index": index + 1, "duration_seconds": round(float(duration), 6),
                        "description": description.strip(), "question": question.strip(),
-                       "answer": answer.strip(), "dialogue_text": scene_dialogue[index],
+                       "answer": answer.strip(), "dialogue_text": dialogue_text,
                        "question_required": question_required, "state": "pending",
                        **({"shot_role": shot_role} if shot_role else {}),
                        "source_quotes": source_quotes, "question_reason": question_reason.strip(),
                        "request_id": uuid.uuid4().hex})
+    if speech_requested(voice_source) and not any(scene.get("dialogue_text") for scene in scenes):
+        raise ValueError("La propuesta no contiene texto hablado por escena. Escribe el diálogo en «Texto hablado» y guarda la propuesta.")
     if abs(sum(item["duration_seconds"] for item in scenes) - float(target)) > 0.01:
         raise ValueError("La suma de las escenas debe coincidir con la duración solicitada")
     saved = brief.get("technical_plan", {}).get("segments", [])
@@ -135,6 +142,7 @@ def _validate(pid: str, data: dict) -> tuple[dict, list[dict]]:
     for index, (submitted, persisted) in enumerate(zip(scenes, saved), 1):
         if (abs(submitted["duration_seconds"] - float(persisted.get("duration_seconds", 0))) > 0.000001 or
                 submitted["description"] != persisted.get("description") or
+                submitted["dialogue_text"] != persisted.get("dialogue_text", "") or
                 submitted["question"] != (persisted.get("question") or "") or
                 submitted["answer"] != (persisted.get("answer") or "") or
                 submitted["question_required"] != bool(persisted.get("question_required", bool(persisted.get("question")))) or
@@ -263,7 +271,7 @@ def status(pid: str, batch_id: str) -> dict:
 
 def _prompt(brief: dict, scene: dict) -> str:
     # Extrae audio y sincronización labial de storyboards guardados anteriormente.
-    description = re.sub(r"""(?is)\bAudio\s*:\s*['"“‘].*?['"”’]""", "", scene["description"])
+    description = re.sub(r"""(?is)\b(?:audio|texto\s+hablado|di[aá]logo|voz)\s*(?:[:：—-]\s*)?['"“‘].*?['"”’]""", "", scene["description"])
     description = re.sub(r"(?i)movimientos? de labios[^.]*\.?", "", description)
     description = re.sub(r"(?i)sincronizados? con la voz[^.]*\.?", "", description)
     description = re.sub(r"(?i)audio\s*:[^.]*\.?", "", description)
